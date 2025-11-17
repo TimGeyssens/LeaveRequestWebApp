@@ -1,0 +1,108 @@
+﻿@page "/admin/assign-roles"
+@page "/admin/rollen-toewijzen"
+@inject HttpClient Http
+@inject ToastService Toasts
+@inject AuthService Auth
+@inject NavigationManager Nav
+
+<h3>Rollen toewijzen aan gebruikers</h3>
+
+<div class="card">
+    <div class="form-row">
+        <input type="text" class="form-control" placeholder="Zoek gebruiker (naam of email)" @bind="search" @bind:event="oninput" />
+    </div>
+    <ul class="list">
+        @foreach (var user in FilteredUsers)
+        {
+            <li class="list-item">
+                <div class="item-main">
+                    <div class="user-title">@user.DisplayName <span class="muted">(@user.Email)</span></div>
+                    <div class="roles-grid">
+                        @foreach (var role in roles)
+                        {
+                            var isSelected = Selected(user.UserID).Contains(role.RoleID);
+                            <label class="role-pill">
+                                <input type="checkbox" checked="@isSelected" @onchange="(e => ToggleRole(user.UserID, role.RoleID, e.Value is bool b && b))" /> @role.Name
+                            </label>
+                        }
+                    </div>
+                </div>
+                <div class="actions">
+                    <button class="btn primary" @onclick="() => SaveUserRoles(user.UserID)">Opslaan</button>
+                </div>
+            </li>
+        }
+    </ul>
+</div>
+
+@code {
+    private List<User> users = new();
+    private List<Role> roles = new();
+    private List<UserRole> userRoles = new();
+    private readonly Dictionary<int, HashSet<int>> selectedByUser = new();
+    private string search = string.Empty;
+
+    private IEnumerable<User> FilteredUsers => string.IsNullOrWhiteSpace(search)
+        ? users
+        : users.Where(u => (u.DisplayName?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
+                        || (u.Email?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false));
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ok = await Auth.IsAuthenticatedAsync();
+        if (!ok) { try { Nav.NavigateTo("/inloggen", replace:true); } catch {} return; }
+        try
+        {
+            users = await Http.GetFromJsonAsync<List<User>>("/api/users") ?? new();
+            roles = await Http.GetFromJsonAsync<List<Role>>("/api/roles") ?? new();
+            userRoles = await Http.GetFromJsonAsync<List<UserRole>>("/api/userroles") ?? new();
+
+            foreach (var u in users)
+            {
+                var set = userRoles.Where(ur => ur.UserID == u.UserID).Select(ur => ur.RoleID).ToHashSet();
+                selectedByUser[u.UserID] = set;
+            }
+        }
+        catch { users = new(); roles = new(); userRoles = new(); }
+    }
+
+    private HashSet<int> Selected(int userId) => selectedByUser.TryGetValue(userId, out var set) ? set : selectedByUser[userId] = new HashSet<int>();
+
+    private void ToggleRole(int userId, int roleId, bool isChecked)
+    {
+        var set = Selected(userId);
+        if (isChecked) set.Add(roleId); else set.Remove(roleId);
+    }
+
+    private async Task SaveUserRoles(int userId)
+    {
+        var payload = new { UserID = userId, RoleIDs = Selected(userId).ToList() };
+        var resp = await Http.PostAsJsonAsync("/api/userroles/batch", payload);
+        if (resp.IsSuccessStatusCode)
+        {
+            Toasts.ShowSuccess("Rollen opgeslagen.");
+        }
+        else
+        {
+            Toasts.ShowError("Opslaan mislukt.");
+        }
+    }
+
+    public class User { public int UserID { get; set; } public string DisplayName { get; set; } = string.Empty; public string Email { get; set; } = string.Empty; }
+    public class Role { public int RoleID { get; set; } public string Name { get; set; } = string.Empty; }
+    public class UserRole { public int UserRoleID { get; set; } public int UserID { get; set; } public int RoleID { get; set; } }
+}
+
+<style>
+    /* Shared admin card/list styles */
+    .card { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1rem; margin-bottom:.75rem; }
+    .list { list-style:none; padding:0; margin:0; }
+    .list-item { display:flex; justify-content:space-between; align-items:flex-start; padding:.5rem 0; border-bottom:1px solid #f1f5f9; gap:.75rem; }
+    .item-main { flex:1; }
+    .actions { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+
+    .user-title { font-weight:600; margin-bottom:.25rem; }
+    .roles-grid { display:flex; gap:.5rem; flex-wrap:wrap; }
+    .role-pill { display:inline-flex; align-items:center; gap:.35rem; padding:.15rem .5rem; border:1px solid #cbd5e1; border-radius:999px; }
+    .muted { color:#64748b; }
+</style>

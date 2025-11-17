@@ -1,0 +1,85 @@
+﻿@page "/admin/settings"
+@page "/admin/instellingen"
+@inject HttpClient Http
+@inject ToastService Toasts
+
+<h3>Beheer instellingen</h3>
+
+<div class="card">
+  <h4>E-mail templates</h4>
+  <div class="form-row" style="gap:.5rem; align-items:center;">
+    <label>Template</label>
+    <select class="form-control" style="max-width:260px" @bind="selectedName">
+      @foreach (var name in templateNames)
+      {
+        <option value="@name">@name</option>
+      }
+    </select>
+    <button class="btn" @onclick="LoadNames">Vernieuwen</button>
+  </div>
+</div>
+
+@if (!string.IsNullOrEmpty(selectedName))
+{
+  <div class="card">
+    <div class="form-row" style="flex-direction:column; gap:.5rem;">
+      <label>Inhoud van '@selectedName'</label>
+      <textarea class="form-control" style="min-height:280px;" @bind="content"></textarea>
+      <div class="muted">Beschikbare placeholders: {{RequestID}}, {{RequesterName}}, {{Decision}}, {{DecisionDate}}, {{Comment}}, {{LeaveType}}, {{StartDate}}, {{EndDate}}, {{AdminUrl}}</div>
+      <div class="actions" style="justify-content:flex-end; gap:.5rem;">
+        <button class="btn" @onclick="LoadContent">Ongedaan maken</button>
+        <button class="btn primary" @onclick="SaveContent" disabled="@string.IsNullOrEmpty(selectedName)">Opslaan</button>
+      </div>
+    </div>
+  </div>
+}
+
+@code {
+  private List<string> templateNames = new();
+  private string selectedName = string.Empty;
+  private string content = string.Empty;
+
+  protected override async Task OnInitializedAsync()
+  {
+    await LoadNames();
+    if (templateNames.Count > 0)
+    {
+      selectedName = templateNames[0];
+      await LoadContent();
+    }
+  }
+
+  private async Task LoadNames()
+  {
+    try
+    {
+      templateNames = await Http.GetFromJsonAsync<List<string>>("api/admin/templates") ?? new();
+    }
+    catch { templateNames = new(); }
+  }
+
+  private async Task LoadContent()
+  {
+    if (string.IsNullOrEmpty(selectedName)) { content = string.Empty; return; }
+    try
+    {
+      content = await Http.GetStringAsync($"api/admin/templates/{selectedName}");
+    }
+    catch { content = string.Empty; }
+  }
+
+  private async Task SaveContent()
+  {
+    try
+    {
+      var resp = await Http.PutAsJsonAsync($"api/admin/templates/{selectedName}", new { Content = content });
+      if (resp.IsSuccessStatusCode) Toasts.ShowSuccess("Template opgeslagen."); else Toasts.ShowError("Opslaan mislukt.");
+    }
+    catch { Toasts.ShowError("Opslaan mislukt."); }
+  }
+}
+
+<style>
+  .card { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1rem; margin-bottom:.75rem; }
+  .muted { color:#64748b; }
+</style>

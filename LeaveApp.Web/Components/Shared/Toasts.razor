@@ -1,0 +1,42 @@
+@inject LeaveApp.Web.ToastService ToastSvc
+
+<div class="toasts">
+    @foreach (var t in toasts)
+    {
+        <div class="toast @Css(t.Level)">@t.Message</div>
+    }
+</div>
+
+@code {
+    private readonly List<ToastMessage> toasts = new();
+    private IDisposable? unsub;
+
+    protected override void OnInitialized()
+    {
+        unsub = ToastSvc.Subscribe(Show);
+    }
+
+    private void Show(ToastMessage msg)
+    {
+        InvokeAsync(async () =>
+        {
+            toasts.Add(msg);
+            StateHasChanged();
+            await Task.Delay(msg.Duration ?? TimeSpan.FromSeconds(3));
+            toasts.Remove(msg);
+            StateHasChanged();
+        });
+    }
+
+    private static string Css(ToastLevel level) => level switch
+    {
+        ToastLevel.Success => "success",
+        ToastLevel.Error => "error",
+        _ => "info"
+    };
+
+    public void Dispose()
+    {
+        unsub?.Dispose();
+    }
+}

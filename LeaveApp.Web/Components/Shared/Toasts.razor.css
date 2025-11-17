@@ -1,0 +1,23 @@
+/* Toasts positioning and styles */
+.toasts {
+    position: fixed;
+    top: 1rem;
+    right: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    z-index: 9999;
+}
+
+.toast {
+    border-radius: 8px;
+    padding: .6rem .8rem;
+    color: #0b1020;
+    background: #e5e7eb;
+    box-shadow: 0 4px 18px rgba(0,0,0,.1);
+    min-width: 220px;
+}
+
+.toast.success { background: #dcfce7; color: #065f46; }
+.toast.error   { background: #fee2e2; color: #7f1d1d; }
+.toast.info    { background: #e0f2fe; color: #0c4a6e; }

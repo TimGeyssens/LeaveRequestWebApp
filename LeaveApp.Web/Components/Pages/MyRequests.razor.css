@@ -1,0 +1,25 @@
+/* Toolbar */
+.toolbar { display:flex; justify-content:flex-end; margin:.5rem 0 1rem 0; }
+
+/* Card list */
+.cards { display:grid; grid-template-columns: 1fr; gap: 12px; }
+.card { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:12px; box-shadow:0 1px 2px rgba(2,6,23,0.04); }
+.row-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:.25rem; }
+.date-range { display:flex; align-items:center; gap:.35rem; font-weight:600; color:#0f172a; }
+.status { font-size:.8rem; padding:.2rem .45rem; border-radius:999px; border:1px solid #e5e7eb; background:#f8fafc; color:#334155; }
+.status.approved { background:#e6ffed; border-color:#b7efc5; color:#065f46; }
+.status.requested { background:#fff8e1; border-color:#ffe082; color:#92400e; }
+.meta { display:flex; gap:.5rem; align-items:center; color:#475569; font-size:.9rem; }
+.meta .type { font-weight:600; }
+.meta .comment { font-style:italic; color:#64748b; }
+.actions { margin-top:.5rem; display:flex; gap:.5rem; }
+.empty { color:#64748b; background:#f8fafc; border:1px dashed #cbd5e1; padding:1rem; border-radius:8px; }
+
+/* Modal (reuse styles similar to Index) */
+.modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.35); }
+.modal { position:fixed; top:10%; left:50%; transform:translateX(-50%); background:#fff; padding:1rem; border-radius:8px; width:min(520px, 92vw); box-shadow:0 10px 30px rgba(0,0,0,.25); }
+.form { display:grid; grid-template-columns: 1fr; gap:.5rem; margin:.5rem 0; }
+.form input, .form select, .form textarea { padding:.4rem; border:1px solid #cbd5e1; border-radius:6px; }
+.btn { padding:.4rem .7rem; border:1px solid #cbd5e1; background:#fff; border-radius:6px; cursor:pointer; }
+.btn.primary { background:#2563eb; border-color:#2563eb; color:#fff; }
+.error { color:#b00020; margin-top:.5rem; }

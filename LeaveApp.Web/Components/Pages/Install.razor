@@ -1,0 +1,110 @@
+@page "/install"
+@page "/installer"
+@inject HttpClient Http
+@inject NavigationManager Nav
+
+<h3>LeaveApp installatie</h3>
+
+<p>
+    Er is nog geen geldige database connectiestring ingesteld. Vul hieronder de connectiestring in,
+    test de verbinding en voer daarna de installatie uit (migraties).
+</p>
+
+<div class="installer-form">
+    <label for="conn">Connectiestring</label>
+    <textarea id="conn" class="form-control" @bind="connectionString" rows="4"></textarea>
+
+    <div class="buttons">
+        <button class="btn" @onclick="TestConnection" disabled="@(isBusy || string.IsNullOrWhiteSpace(connectionString))">Verbinding testen</button>
+        <button class="btn primary" @onclick="Apply" disabled="@(isBusy || string.IsNullOrWhiteSpace(connectionString))">Installatie uitvoeren</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <div class="status @(statusIsError ? "error" : "ok")">@statusMessage</div>
+    }
+</div>
+
+<p class="note">
+    Na een geslaagde installatie moet de API (en eventueel de webapp) één keer herstart worden, zodat de nieuwe
+    connectiestring vanuit <code>appsettings.json</code> wordt ingelezen.
+</p>
+
+<style>
+    .installer-form { max-width: 640px; margin-top: 1rem; display: flex; flex-direction: column; gap: .5rem; }
+    .installer-form .form-control { width: 100%; padding: .5rem; border-radius: 6px; border: 1px solid #cbd5e1; font-family: monospace; }
+    .buttons { display: flex; gap: .5rem; margin-top: .5rem; }
+    .btn { padding: .4rem .8rem; border-radius: 6px; border: 1px solid #94a3b8; background: #f8fafc; cursor: pointer; }
+    .btn[disabled] { opacity: .6; cursor: default; }
+    .btn.primary { background: #2563eb; border-color: #2563eb; color: white; }
+    .status { margin-top: .75rem; padding: .5rem .75rem; border-radius: 6px; font-size: .9rem; white-space: pre-wrap; }
+    .status.ok { background: #ecfdf3; border: 1px solid #bbf7d0; color: #166534; }
+    .status.error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .note { margin-top: 1rem; font-size: .9rem; color: #475569; }
+</style>
+
+@code {
+    private string? connectionString;
+    private bool isBusy;
+    private string? statusMessage;
+    private bool statusIsError;
+
+    private async Task TestConnection()
+    {
+        await RunAsync(async () =>
+        {
+            var resp = await Http.PostAsJsonAsync("api/install/test", new { ConnectionString = connectionString });
+            var text = await resp.Content.ReadAsStringAsync();
+            if (!resp.IsSuccessStatusCode)
+            {
+                statusIsError = true;
+                statusMessage = $"Fout bij testen van connectie:\n{text}";
+                return;
+            }
+
+            statusIsError = false;
+            statusMessage = string.IsNullOrWhiteSpace(text) ? "Verbinding OK." : text;
+        });
+    }
+
+    private async Task Apply()
+    {
+        await RunAsync(async () =>
+        {
+            var resp = await Http.PostAsJsonAsync("api/install/apply", new { ConnectionString = connectionString });
+            var text = await resp.Content.ReadAsStringAsync();
+            if (!resp.IsSuccessStatusCode)
+            {
+                statusIsError = true;
+                statusMessage = $"Installatie mislukt:\n{text}";
+                return;
+            }
+
+            statusIsError = false;
+            statusMessage = string.IsNullOrWhiteSpace(text)
+                ? "Installatie geslaagd. Herstart nu de API/webapp."
+                : text;
+        });
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        isBusy = true;
+        statusMessage = null;
+        statusIsError = false;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            statusIsError = true;
+            statusMessage = ex.Message;
+        }
+        finally
+        {
+            isBusy = false;
+            StateHasChanged();
+        }
+    }
+}

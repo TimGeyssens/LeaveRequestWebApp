@@ -1,0 +1,109 @@
+@inject AuthService Auth
+@inject NavigationManager Nav
+@inject IWebHostEnvironment Env
+@inject HttpClient Http
+
+<Router AppAssembly="typeof(Program).Assembly" OnNavigateAsync="HandleNavAsync">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="@typeof(Layout.MainLayout)">
+            <p>Pagina niet gevonden.</p>
+        </LayoutView>
+    </NotFound>
+</Router>
+
+@code {
+    private async Task HandleNavAsync(NavigationContext args)
+    {
+        var path = args.Path.Trim('/').ToLowerInvariant();
+
+        // Always allow installer routes
+        if (path == "install" || path == "installer") return;
+
+        // Before anything else, check if the API is configured; if not, force installer
+        try
+        {
+            var status = await Http.GetFromJsonAsync<InstallStatus>("api/install/status");
+            if (status is not null && status.configured == false)
+            {
+                try { Nav.NavigateTo("/install", replace: true); } catch (Microsoft.AspNetCore.Components.NavigationException) { }
+                return;
+            }
+        }
+        catch
+        {
+            // If status can't be determined, continue; normal error handling will apply
+        }
+
+        // Allow login route without auth
+        if (path == "login" || path == "inloggen") return;
+
+        // For all other routes, require authentication
+        var ok = await Auth.IsAuthenticatedAsync();
+        if (!ok)
+        {
+            try { Nav.NavigateTo("/inloggen", replace: true); } catch (Microsoft.AspNetCore.Components.NavigationException) { }
+            return;
+        }
+
+        // Require configured departments except on configure page
+        if (path != "configure" && path != "instellingen")
+        {
+            var hasDepts = await Auth.HasDepartmentsAsync();
+            if (!hasDepts)
+            {
+                try { Nav.NavigateTo("/instellingen", replace: true); } catch (Microsoft.AspNetCore.Components.NavigationException) { }
+                return;
+            }
+        }
+
+        // Role-level guard for admin pages
+        var requiredLevels = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["admin/approvals"] = 2,
+            ["admin/aanvragen"] = 2,
+            ["admin/overview"] = 2,
+            ["admin/overzicht"] = 2,
+            ["admin/departments"] = 5,
+            ["admin/departementen"] = 5,
+            ["admin/leavetypes"] = 5,
+            ["admin/verloftypes"] = 5,
+            ["admin/usersroles"] = 5,
+            ["admin/gebruikers-rollen"] = 5,
+            ["admin/roles"] = 5,
+            ["admin/rollen"] = 5,
+            ["admin/assign-roles"] = 5,
+            ["admin/rollen-toewijzen"] = 5,
+            ["admin/logs"] = 5,
+            ["admin/logboek"] = 5,
+            ["admin/settings"] = 5,
+            ["admin/instellingen"] = 5,
+            ["admin/approvers-bulk"] = 5,
+            ["admin/webhooks"] = 5,
+            ["admin/koppelingen"] = 5,
+        };
+
+        if (requiredLevels.TryGetValue(path, out var needed))
+        {
+            if (Env?.IsDevelopment() == true)
+            {
+                needed = 0;
+            }
+            var level = await Auth.GetRoleLevelAsync();
+            if (level < needed)
+            {
+                try { Nav.NavigateTo("/", replace: true); } catch (Microsoft.AspNetCore.Components.NavigationException) { }
+                return;
+            }
+        }
+    }
+
+    private sealed class InstallStatus
+    {
+        public bool configured { get; set; }
+        public bool hasConnectionString { get; set; }
+        public string? message { get; set; }
+    }
+}

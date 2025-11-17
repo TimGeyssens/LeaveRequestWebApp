@@ -1,0 +1,25 @@
+@inject IWebHostEnvironment Env
+
+@if (Env?.EnvironmentName == "Development")
+{
+    <div class="dev-banner">
+        ⚠️ DEVELOPMENT ENVIRONMENT - niet voor productie
+    </div>
+}
+
+<style>
+  .dev-banner { 
+    position: sticky;
+    top: 0;
+    z-index: 2000;
+    width: 100%;
+    padding: .625rem 1rem;
+    background: #fef3c7;
+    color: #92400e;
+    border-bottom: 2px solid #fde68a;
+    font-size: .875rem;
+    font-weight: 700;
+    text-align: center;
+    box-shadow: 0 2px 4px rgba(0,0,0,.05);
+  }
+</style>

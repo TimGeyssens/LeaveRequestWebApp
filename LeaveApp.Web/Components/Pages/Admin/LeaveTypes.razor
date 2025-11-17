@@ -1,0 +1,149 @@
+@page "/admin/leavetypes"
+@page "/admin/verloftypes"
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject ToastService Toasts
+@inject AuthService Auth
+@inject NavigationManager Nav
+
+<h3>Beheer Verloftypes</h3>
+
+<div class="card">
+    <EditForm Model="newType" OnValidSubmit="CreateType" FormName="createLeaveTypeForm">
+        <div class="form-row">
+            <InputText @bind-Value="newType.Name" class="form-control" placeholder="Naam" />
+            <InputText @bind-Value="newType.Description" class="form-control" placeholder="Omschrijving" />
+            <button type="submit" class="btn primary">Toevoegen</button>
+        </div>
+    </EditForm>
+</div>
+
+<div class="card">
+    <ul class="list">
+        @foreach (var t in types)
+        {
+            <li class="list-item">
+                @if (editingTypeId == t.LeaveTypeID)
+                {
+                    <div class="form-row">
+                        <InputText @bind-Value="editingType.Name" class="form-control" />
+                        <InputText @bind-Value="editingType.Description" class="form-control" />
+                        <button class="btn primary" @onclick="SaveType">Opslaan</button>
+                        <button class="btn" @onclick="CancelEdit">Annuleren</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="item-main">
+                        <b>@t.Name</b>
+                        <span class="muted">@t.Description</span>
+                    </div>
+                    <div class="actions">
+                        <button class="btn icon-btn" title="Wijzigen" @onclick="() => StartEdit(t)">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z"></path>
+                                <path d="M20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"></path>
+                            </svg>
+                            <span class="sr-only">Wijzigen</span>
+                        </button>
+                        <button class="btn danger" @onclick="() => DeleteType(t.LeaveTypeID)">Verwijderen</button>
+                    </div>
+                }
+            </li>
+        }
+    </ul>
+</div>
+
+@code {
+    private List<LeaveType> types = new();
+
+    [SupplyParameterFromForm]
+    private LeaveType? newType { get; set; }
+
+    private int? editingTypeId;
+    private LeaveType? editingType;
+
+    protected override void OnInitialized() => newType ??= new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ok = await Auth.IsAuthenticatedAsync();
+        if (!ok) { try { Nav.NavigateTo("/inloggen", replace:true); } catch {} return; }
+        try { types = await Http.GetFromJsonAsync<List<LeaveType>>("/api/leavetypes") ?? new(); } catch { types = new(); }
+    }
+
+    private async Task CreateType()
+    {
+        var response = await Http.PostAsJsonAsync("/api/leavetypes", newType);
+        if (response.IsSuccessStatusCode)
+        {
+            var created = await response.Content.ReadFromJsonAsync<LeaveType>();
+            if (created != null)
+            {
+                types.Add(created);
+                Toasts.ShowSuccess($"Verloftype '{created.Name}' toegevoegd.");
+            }
+            newType = new();
+        }
+    }
+
+    private void StartEdit(LeaveType t)
+    {
+        editingTypeId = t.LeaveTypeID;
+        editingType = new LeaveType { LeaveTypeID = t.LeaveTypeID, Name = t.Name, Description = t.Description };
+    }
+
+    private void CancelEdit()
+    {
+        editingTypeId = null;
+        editingType = null;
+    }
+
+    private async Task SaveType()
+    {
+        if (editingType is null) return;
+        var id = editingType.LeaveTypeID;
+        var response = await Http.PutAsJsonAsync($"/api/leavetypes/{id}", editingType);
+        if (response.IsSuccessStatusCode)
+        {
+            var idx = types.FindIndex(x => x.LeaveTypeID == id);
+            if (idx >= 0)
+            {
+                types[idx].Name = editingType.Name;
+                types[idx].Description = editingType.Description;
+            }
+            CancelEdit();
+            Toasts.ShowSuccess("Verloftype bijgewerkt.");
+        }
+        else
+        {
+            var msg = await response.Content.ReadAsStringAsync();
+            await JS.InvokeVoidAsync("alert", $"Bijwerken mislukt ({(int)response.StatusCode}): {msg}");
+        }
+    }
+
+    private async Task DeleteType(int id)
+    {
+        var confirm = await JS.InvokeAsync<bool>("confirm", "Ben je zeker dat je dit verloftype wil verwijderen?");
+        if (!confirm) return;
+        var response = await Http.DeleteAsync($"/api/leavetypes/{id}");
+        if (response.IsSuccessStatusCode)
+        {
+            types.RemoveAll(x => x.LeaveTypeID == id);
+            Toasts.ShowSuccess("Verloftype verwijderd.");
+        }
+        else
+        {
+            var msg = await response.Content.ReadAsStringAsync();
+            Toasts.ShowError($"Verwijderen mislukt ({(int)response.StatusCode})");
+            await JS.InvokeVoidAsync("alert", $"Verwijderen mislukt ({(int)response.StatusCode}): {msg}");
+        }
+    }
+
+    public class LeaveType
+    {
+        public int LeaveTypeID { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public string? Description { get; set; }
+    }
+}

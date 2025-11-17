@@ -1,0 +1,355 @@
+﻿@inherits LayoutComponentBase
+@inject AuthService Auth
+@inject NavigationManager Nav
+@inject RequestModalService RequestModal
+@inject IWebHostEnvironment Env
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject IConfiguration Config
+
+<LeaveApp.Web.Components.Shared.DevBanner />
+
+<div class="layout @(collapsed ? "collapsed" : null) @(isMobile ? "is-mobile" : null)">
+    @if (isMobile && !collapsed)
+    {
+        <div class="drawer-backdrop" @onclick="ToggleSidebar"></div>
+    }
+    <aside class="sidebar">
+        <div class="brand">IkBenErNiet</div>
+        <div class="user-pill" title="Ingelogd als">
+            @if (hasPhoto)
+            {
+                <img class="avatar" src="@photoUrl" alt="avatar" />
+            }
+            <div class="user-text">
+                <div class="name">@displayName</div>
+                <div class="email">@userEmail</div>
+            </div>
+        </div>
+        <nav class="nav-links">
+            <NavLink href="/" Match="NavLinkMatch.All">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 2a1 1 0 0 0-1 1v1H5a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3h-1V3a1 1 0 1 0-2 0v1H8V3a1 1 0 0 0-1-1Zm13 8H4v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8Z"/></svg>
+                Mijn kalender
+            </NavLink>
+            <NavLink href="/mijn-aanvragen">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 3a2 2 0 0 0-2 2v14l7-3 7 3V5a2 2 0 0 0-2-2H7Zm0 2h10v11.382l-5-2.143-5 2.143V5Zm2 2v2h6V7H9Zm0 4v2h6v-2H9Z"/></svg>
+                Mijn aanvragen
+            </NavLink>
+            <NavLink href="/instellingen">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.94 3a1 1 0 0 1 .06.34v.32a1 1 0 0 1-.06.34l-1.2 2.78a1 1 0 0 1-1.26.54l-.3-.12a8.1 8.1 0 0 1-1.1.64l-.06.33a1 1 0 0 1-1 .82h-2.4a1 1 0 0 1-1-.82l-.06-.33a8.1 8.1 0 0 1-1.1-.64l-.3.12a1 1 0 0 1-1.26-.54L3 12.34A1 1 0 0 1 3 12v-.32a1 1 0 0 1 .06-.34l1.2-2.78a1 1 0 0 1 1.26-.54l.3.12c.36-.24.73-.45 1.1-.64l.06-.33a1 1 0 0 1 1-.82h2.4a1 1 0 0 1 1 .82l.06.33c.37.19.74.4 1.1.64l.3-.12a1 1 0 0 1 1.26.54L20.94 11Z"/></svg>
+                Mijn instellingen
+            </NavLink>
+          
+             <button class="request-btn" @onclick="OpenNewRequest">Nieuwe aanvraag</button>
+
+
+            @if (roleLevel >= 2)
+            {
+                 <div class="section">
+                    <div class="section-title">Coordinator</div>
+                    <NavLink href="/admin/aanvragen">Aanvragen @if(pendingCount > 0){ <span class="badge">@pendingCount</span> }</NavLink>
+                    <NavLink href="/admin/overzicht">Overzicht Capaciteit</NavLink>
+                 </div>
+            }
+
+          
+
+            @if (Env?.IsDevelopment() == true)
+            {
+                <div class="section">
+                    <div class="section-title">Beheer</div>
+               
+                    <NavLink href="/admin/departementen">Departementen</NavLink>
+                    <NavLink href="/admin/verloftypes">Verloftypes</NavLink>
+                    <NavLink href="/admin/rollen">Beheer Rollen</NavLink>
+                    <NavLink href="/admin/rollen-toewijzen">Rollen toewijzen</NavLink>
+                 
+                    <NavLink href="/admin/instellingen">Instellingen</NavLink>
+                    <NavLink href="/admin/approvers-bulk">Bulk approvers</NavLink>
+                    <NavLink href="/admin/webhooks">Webhooks</NavLink>
+                    <NavLink href="/admin/logboek">Logboek</NavLink>
+                </div>
+            }
+            else if (roleLevel >= 2)
+            {
+                <div class="section">
+                    <div class="section-title">Beheer</div>
+                 
+                    @if (roleLevel >= 5)
+                    {
+                        <NavLink href="/admin/departementen">Departementen</NavLink>
+                        <NavLink href="/admin/verloftypes">Verloftypes</NavLink>
+                        <NavLink href="/admin/rollen">Rollen</NavLink>
+                        <NavLink href="/admin/rollen-toewijzen">Rollen toewijzen</NavLink>
+                       
+                        <NavLink href="/admin/instellingen">Instellingen</NavLink>
+                        <NavLink href="/admin/approvers-bulk">Bulk approvers</NavLink>
+                        <NavLink href="/admin/webhooks">Webhooks</NavLink>
+                        <NavLink href="/admin/logboek">Logboek</NavLink>
+                    }
+                </div>
+            }
+        </nav>
+
+        <div class="sidebar-footer">
+            <button class="logout-btn" @onclick="Logout">Uitloggen</button>
+        </div>
+    </aside>
+
+    <main class="main">
+        <button class="hamburger" title="Menu" @onclick="ToggleSidebar">☰</button>
+        @Body
+        <Toasts />
+    </main>
+</div>
+
+@code {
+    private string? userEmail = "";
+    private string? displayName = "";
+    private bool hasPhoto = false;
+    private string? photoUrl = null;
+    private int roleLevel = 0;
+    private int pendingCount = 0;
+    private bool collapsed = false;
+    private bool isMobile = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var profile = await Auth.GetProfileAsync();
+        userEmail = profile?.Email ?? "";
+        displayName = profile?.DisplayName ?? userEmail ?? "";
+        hasPhoto = profile?.HasPhoto == true;
+        if (hasPhoto)
+        {
+            var apiBase = Config["ApiBaseUrl"] ?? "https://localhost:7293";
+            photoUrl = $"{apiBase}/api/auth/photo";
+        }
+        roleLevel = await Auth.GetRoleLevelAsync();
+
+        try { await LoadPendingCountAsync(); } catch { }
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try 
+            { 
+                var w = await JS.InvokeAsync<int>("eval", "window.innerWidth"); 
+                isMobile = w < 768; 
+                collapsed = isMobile ? true : collapsed; 
+                StateHasChanged(); 
+            } 
+            catch { }
+        }
+    }
+
+    private async Task Logout()
+    {
+        try 
+        { 
+            var apiBase = Config["ApiBaseUrl"] ?? "https://localhost:7293"; 
+            await JS.InvokeVoidAsync("authLogout", $"{apiBase}/api/auth/logout"); 
+        } 
+        catch { }
+        Nav.NavigateTo("/inloggen", forceLoad: true);
+    }
+
+    private void OpenNewRequest()
+    {
+        var uri = Nav.ToAbsoluteUri(Nav.Uri);
+        var onHome = string.Equals(uri.AbsolutePath.TrimEnd('/'), string.Empty, StringComparison.Ordinal);
+        if (onHome)
+        {
+            // Already on calendar page: trigger modal directly
+            RequestModal.OpenNewRequest();
+        }
+        else
+        {
+            // Navigate to calendar and let it open via query
+            Nav.NavigateTo("/?request=new");
+        }
+    }
+    private async Task LoadPendingCountAsync()
+    {
+        // Only load for approvers (or always in dev)
+        if (!(Env?.IsDevelopment() == true || roleLevel >= 2)) { pendingCount = 0; return; }
+        try
+        {
+            var list = await Http.GetFromJsonAsync<List<AdminReq>>("api/admin/requests") ?? new();
+            pendingCount = list.Count(r => string.Equals(r.Status, "Requested", StringComparison.OrdinalIgnoreCase));
+            StateHasChanged();
+        }
+        catch { pendingCount = 0; }
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        _ = InvokeAsync(LoadPendingCountAsync);
+    }
+
+    private sealed class AdminReq { public string Status { get; set; } = string.Empty; }
+
+    private void ToggleSidebar() => collapsed = !collapsed;
+}
+
+<style>
+    .layout {
+        display: flex;
+        min-height: 100vh;
+    }
+
+    .sidebar {
+        padding: 1.25rem;
+        min-width: 240px;
+        background: linear-gradient(180deg, #1e3a8a 0%, #1d4ed8 100%);
+        color: #dbeafe;
+        display: flex;
+        flex-direction: column;
+        transition: width .2s ease, min-width .2s ease, padding .2s ease;
+    }
+    .layout.collapsed:not(.is-mobile) .sidebar {
+        width: 0;
+        min-width: 0;
+        padding: 0;
+        overflow: hidden;
+        border: 0;
+    }
+    .layout.is-mobile .sidebar {
+        position: fixed;
+        top: 0; bottom: 0; left: 0;
+        z-index: 1000;
+        width: 280px;
+        transform: translateX(-100%);
+        box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    }
+    .layout.is-mobile:not(.collapsed) .sidebar { transform: translateX(0); }
+    .drawer-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index: 900; }
+
+    .brand {
+        color: #fff;
+        font-weight: 700;
+        font-size: 1.25rem;
+        margin-bottom: .25rem;
+        letter-spacing: .2px;
+    }
+
+.user-pill {
+        margin-bottom: 1rem;
+        padding: .375rem .625rem;
+        background: rgba(255,255,255,.12);
+        color: #fff;
+        border-radius: .5rem;
+        font-size: .875rem;
+        display:flex; align-items:center; gap:.5rem;
+        max-width: 100%;
+    }
+    .user-pill .avatar { width:28px; height:28px; border-radius:999px; border:1px solid rgba(255,255,255,.35); object-fit:cover; background:#fff; }
+    .user-pill .user-text { display:flex; flex-direction:column; min-width:0; }
+    .user-pill .name { font-weight:700; line-height:1; }
+    .user-pill .email { font-size:.75rem; opacity:.9; line-height:1.1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+
+    .nav-links { flex: 1 1 auto; }
+
+    .sidebar-footer {
+        margin-top: auto;
+        padding-top: 1rem;
+        border-top: 1px solid rgba(255,255,255,.15);
+    }
+
+    .request-btn {
+        width: 100%;
+        padding: .6rem .8rem;
+        border: 1px solid rgba(255,255,255,.5);
+        border-radius: .5rem;
+        background: #ffffff;
+        color: #0f172a;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color .15s ease, color .15s ease, filter .15s ease;
+    }
+    .request-btn:hover { filter: brightness(0.98); }
+
+    .logout-btn {
+        width: 100%;
+        margin: .5rem 0 0 0;
+        padding: .6rem .8rem;
+        border: 1px solid rgba(255,255,255,.5);
+        border-radius: .5rem;
+        background: #ffffff;
+        color: #0f172a;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color .15s ease, color .15s ease, filter .15s ease;
+    }
+    .logout-btn:hover { filter: brightness(0.98); }
+
+    .main {
+        padding: 2rem;
+        flex: 1;
+        background: #f8fafc;
+        position: relative;
+    }
+    .hamburger {
+        position: sticky;
+        top: 0;
+        left: 0;
+        margin-bottom: .5rem;
+        border: 1px solid #e5e7eb;
+        background: #fff;
+        color: #0f172a;
+        border-radius: .5rem;
+        padding: .35rem .6rem;
+        cursor: pointer;
+        z-index: 1100;
+    }
+    @@media (max-width: 768px) {
+        .layout:not(.expanded) .sidebar { width: 0; min-width: 0; padding: 0; overflow: hidden; }
+    }
+
+    nav a {
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+        margin: .125rem 0;
+        padding: .5rem .75rem;
+        color: #dbeafe;
+        text-decoration: none;
+        border-radius: .5rem;
+        transition: background-color .15s ease, color .15s ease;
+    }
+    nav a svg { width:16px; height:16px; opacity:.95; }
+
+    nav a.active,
+    nav a:hover {
+        background-color: rgba(255, 255, 255, 0.12);
+        color: #fff;
+    }
+
+    nav a .badge {
+        display:inline-block;
+        margin-left:.35rem;
+        padding: 0 .45rem;
+        border-radius: 999px;
+        background: #ef4444;
+        color:#fff;
+        font-size:.75rem;
+        line-height:1.35;
+        border: 1px solid rgba(255,255,255,.25);
+    }
+
+    .section {
+        margin-top: 1rem;
+        padding-top: .75rem;
+        border-top: 1px solid rgba(255, 255, 255, 0.15);
+    }
+
+    .section-title {
+        font-size: .75rem;
+        color: #bfdbfe;
+        margin: 0 0 .25rem .25rem;
+        text-transform: uppercase;
+        letter-spacing: .08em;
+    }
+</style>

@@ -1,0 +1,310 @@
+﻿@page "/admin/departments"
+@page "/admin/departementen"
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject ToastService Toasts
+@inject AuthService Auth
+@inject NavigationManager Nav
+
+<h3>Beheer Departementen</h3>
+
+<div class="card">
+    <EditForm Model="newDepartment" OnValidSubmit="CreateDepartment" FormName="createDepartmentForm">
+        <div class="form-row">
+            <InputText @bind-Value="newDepartment.Name" class="form-control" placeholder="Naam" />
+            <button type="submit" class="btn primary">Toevoegen</button>
+        </div>
+    </EditForm>
+</div>
+
+<div class="card">
+    <ul class="list">
+        @foreach (var dept in departments)
+        {
+            <li class="list-item">
+                <div class="item-main" style="flex:1">
+                    @if (editingDepartmentId == dept.DepartmentID)
+                    {
+                        <div class="form-row">
+                            <InputText @bind-Value="editingDepartment.Name" class="form-control" />
+                            <button class="btn primary" @onclick="SaveDepartment">Opslaan</button>
+                            <button class="btn" @onclick="CancelEdit">Annuleren</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div><b>@dept.Name</b></div>
+                    }
+                    <details @ontoggle="@(()=>OnApproversToggle(dept.DepartmentID))">
+                        <summary>Approvers beheren</summary>
+                        <div class="form-row" style="margin-top:.5rem; position:relative;">
+                            <input type="text" class="form-control" placeholder="Zoek gebruiker..." value="@GetSearchText(dept.DepartmentID)" @oninput="(e=>OnSearchChange(dept.DepartmentID, e.Value?.ToString()))" />
+                            @if (HasSuggestions(dept.DepartmentID))
+                            {
+                                <ul class="suggestions">
+                                    @foreach (var u in GetSuggestions(dept.DepartmentID))
+                                    {
+                                        <li @onclick="(()=>SelectSuggestion(dept.DepartmentID, u))">@u.DisplayName (@u.Email)</li>
+                                    }
+                                </ul>
+                            }
+                            <button @onclick="() => AddApprover(dept.DepartmentID)" class="btn primary">Toevoegen</button>
+                        </div>
+                        <ul class="list" style="margin-top:.5rem">
+                            @if (approversByDept.TryGetValue(dept.DepartmentID, out var list) && list.Count > 0)
+                            {
+                                @foreach (var a in list)
+                                {
+                                    <li class="list-item">
+                                        <div>@a.DisplayName (@a.Email)</div>
+                                        <div>
+                                            <button class="btn danger" @onclick="() => RemoveApprover(dept.DepartmentID, a.DepartmentApproverID)">Verwijderen</button>
+                                        </div>
+                                    </li>
+                                }
+                            }
+                            else
+                            {
+                                <li class="list-item"><div class="muted">Geen approvers</div></li>
+                            }
+                        </ul>
+                    </details>
+                </div>
+                <div class="actions">
+                    <button class="btn icon-btn" title="Wijzigen" @onclick="() => StartEdit(dept)">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z"></path>
+                            <path d="M20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"></path>
+                        </svg>
+                        <span class="sr-only">Wijzigen</span>
+                    </button>
+                    <button class="btn danger" @onclick="() => DeleteDepartment(dept.DepartmentID)">Verwijderen</button>
+                </div>
+            </li>
+        }
+    </ul>
+</div>
+
+@code {
+    private List<Department> departments = new();
+    private List<User> users = new();
+
+    [SupplyParameterFromForm]
+    private Department? newDepartment { get; set; }
+
+    private int? editingDepartmentId;
+    private Department? editingDepartment;
+
+    private readonly Dictionary<int, List<DepartmentApproverVM>> approversByDept = new();
+    private readonly Dictionary<int, int?> selectedUserId = new();
+    private readonly Dictionary<int, string> searchByDept = new();
+    private readonly Dictionary<int, List<User>> suggestionsByDept = new();
+
+    public class DepartmentApproverVM
+    {
+        public int DepartmentApproverID { get; set; }
+        public int ApproverID { get; set; }
+        public int UserID { get; set; }
+        public string DisplayName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+    }
+
+    public class User
+    {
+        public int UserID { get; set; }
+        public string ADIdentifier { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+    }
+
+    protected override void OnInitialized() => newDepartment ??= new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ok = await Auth.IsAuthenticatedAsync();
+        if (!ok) { try { Nav.NavigateTo("/inloggen", replace:true); } catch {} return; }
+        try { departments = await Http.GetFromJsonAsync<List<Department>>("/api/departments") ?? new(); } catch { departments = new(); }
+        try { users = await Http.GetFromJsonAsync<List<User>>("/api/users") ?? new(); } catch { users = new(); }
+
+        // Initialize per-department selection to avoid KeyNotFound when rendering
+        selectedUserId.Clear();
+        foreach (var d in departments)
+            selectedUserId[d.DepartmentID] = null;
+    }
+
+    private string GetSearchText(int departmentId) => searchByDept.TryGetValue(departmentId, out var t) ? t : string.Empty;
+
+    private void OnSearchChange(int departmentId, string? value)
+    {
+        var text = value ?? string.Empty;
+        searchByDept[departmentId] = text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            suggestionsByDept.Remove(departmentId);
+            selectedUserId[departmentId] = null;
+            return;
+        }
+        var q = text.Trim();
+        var list = users.Where(u => (!string.IsNullOrEmpty(u.DisplayName) && u.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                                   || (!string.IsNullOrEmpty(u.Email) && u.Email.Contains(q, StringComparison.OrdinalIgnoreCase)))
+                        .Take(8)
+                        .ToList();
+        suggestionsByDept[departmentId] = list;
+    }
+
+    private bool HasSuggestions(int departmentId) => suggestionsByDept.TryGetValue(departmentId, out var s) && s.Count > 0;
+    private List<User> GetSuggestions(int departmentId) => suggestionsByDept.TryGetValue(departmentId, out var s) ? s : new List<User>();
+    private void SelectSuggestion(int departmentId, User u)
+    {
+        selectedUserId[departmentId] = u.UserID;
+        searchByDept[departmentId] = $"{u.DisplayName} ({u.Email})";
+        suggestionsByDept.Remove(departmentId);
+    }
+
+    private async Task CreateDepartment()
+    {
+        var response = await Http.PostAsJsonAsync("/api/departments", newDepartment);
+        if (response.IsSuccessStatusCode)
+        {
+            var created = await response.Content.ReadFromJsonAsync<Department>();
+            if (created != null)
+            {
+                departments.Add(created);
+                selectedUserId[created.DepartmentID] = null; // init selection for new dept
+                Toasts.ShowSuccess($"Departement '{created.Name}' toegevoegd.");
+            }
+            newDepartment = new();
+        }
+    }
+
+    private void StartEdit(Department dept)
+    {
+        editingDepartmentId = dept.DepartmentID;
+        editingDepartment = new Department { DepartmentID = dept.DepartmentID, Name = dept.Name };
+    }
+
+    private void CancelEdit()
+    {
+        editingDepartmentId = null;
+        editingDepartment = null;
+    }
+
+    private async Task SaveDepartment()
+    {
+        if (editingDepartment is null) return;
+        var id = editingDepartment.DepartmentID;
+        var response = await Http.PutAsJsonAsync($"/api/departments/{id}", editingDepartment);
+        if (response.IsSuccessStatusCode)
+        {
+            var idx = departments.FindIndex(d => d.DepartmentID == id);
+            if (idx >= 0)
+            {
+                departments[idx].Name = editingDepartment.Name;
+            }
+            CancelEdit();
+            Toasts.ShowSuccess("Departement bijgewerkt.");
+        }
+        else
+        {
+            var msg = await response.Content.ReadAsStringAsync();
+            await JS.InvokeVoidAsync("alert", $"Bijwerken mislukt ({(int)response.StatusCode}): {msg}");
+        }
+    }
+
+    private async Task DeleteDepartment(int id)
+    {
+        var confirm = await JS.InvokeAsync<bool>("confirm", "Ben je zeker dat je dit departement wil verwijderen?");
+        if (!confirm) return;
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await Http.DeleteAsync($"/api/departments/{id}");
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", $"Verwijderen mislukt: {ex.Message}");
+            return;
+        }
+
+        if (response.IsSuccessStatusCode)
+        {
+            departments.RemoveAll(d => d.DepartmentID == id);
+            selectedUserId.Remove(id);
+            approversByDept.Remove(id);
+            Toasts.ShowSuccess("Departement verwijderd.");
+        }
+        else
+        {
+            var msg = await response.Content.ReadAsStringAsync();
+            Toasts.ShowError($"Verwijderen mislukt ({(int)response.StatusCode})");
+            await JS.InvokeVoidAsync("alert", $"Verwijderen mislukt ({(int)response.StatusCode}): {msg}");
+        }
+    }
+
+    private async Task LoadApprovers(int departmentId)
+    {
+        var list = await Http.GetFromJsonAsync<List<DepartmentApproverVM>>($"/api/departments/{departmentId}/approvers") ?? new();
+        approversByDept[departmentId] = list;
+    }
+
+    private async Task OnApproversToggle(int departmentId)
+    {
+        // 'details' ontoggle fires on open and close; only load if we don't have data yet
+        if (!approversByDept.ContainsKey(departmentId))
+        {
+            await LoadApprovers(departmentId);
+        }
+    }
+
+    private async Task AddApprover(int departmentId)
+    {
+        if (!selectedUserId.TryGetValue(departmentId, out var uid) || uid is null)
+        {
+            Toasts.ShowError("Kies eerst een gebruiker.");
+            return;
+        }
+        var resp = await Http.PostAsJsonAsync($"/api/departments/{departmentId}/approvers", new { UserID = uid.Value });
+        if (resp.IsSuccessStatusCode)
+        {
+            approversByDept[departmentId] = await resp.Content.ReadFromJsonAsync<List<DepartmentApproverVM>>() ?? new();
+            Toasts.ShowSuccess("Approver toegevoegd.");
+        }
+        else
+        {
+            Toasts.ShowError("Toevoegen mislukt.");
+        }
+    }
+
+    private async Task RemoveApprover(int departmentId, int departmentApproverId)
+    {
+        var confirm = await JS.InvokeAsync<bool>("confirm", "Ben je zeker dat je deze approver wil verwijderen?");
+        if (!confirm) return;
+        var resp = await Http.DeleteAsync($"/api/departments/{departmentId}/approvers/{departmentApproverId}");
+        if (resp.IsSuccessStatusCode)
+        {
+            if (approversByDept.TryGetValue(departmentId, out var list))
+            {
+                list.RemoveAll(a => a.DepartmentApproverID == departmentApproverId);
+            }
+            Toasts.ShowSuccess("Approver verwijderd.");
+        }
+        else
+        {
+            Toasts.ShowError("Verwijderen mislukt.");
+        }
+    }
+
+    public class Department
+    {
+        public int DepartmentID { get; set; }
+        public string Name { get; set; }
+
+    }
+}
+
+<style>
+.suggestions { position:absolute; top: 2.3rem; left:0; right:140px; background:#fff; border:1px solid #cbd5e1; border-radius:.5rem; max-height:220px; overflow:auto; z-index:5; list-style:none; margin:0; padding:.25rem; }
+.suggestions li { padding:.35rem .5rem; cursor:pointer; border-radius:.375rem; }
+.suggestions li:hover { background:#eff6ff; }
+</style>

@@ -1,0 +1,224 @@
+﻿@page "/admin/usersroles"
+@page "/admin/gebruikers-rollen"
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject ToastService Toasts
+
+<h3>Beheer Gebruikers</h3>
+<div class="card">
+    <EditForm Model="newUser" OnValidSubmit="CreateUser" FormName="createUserForm">
+        <div class="form-row">
+            <InputText @bind-Value="newUser.ADIdentifier" placeholder="AD Identifier" />
+            <InputText @bind-Value="newUser.DisplayName" placeholder="Display Name" />
+            <InputText @bind-Value="newUser.Email" placeholder="Email" />
+            <button type="submit" class="primary">Toevoegen</button>
+        </div>
+    </EditForm>
+</div>
+<div class="card">
+    <ul class="list">
+        @foreach (var user in users)
+        {
+            <li class="list-item">
+                <div class="item-main">@user.DisplayName (@user.ADIdentifier)</div>
+                <div class="actions"><button class="danger" @onclick="() => DeleteUser(user.UserID)">Verwijderen</button></div>
+            </li>
+        }
+    </ul>
+</div>
+
+<h3>Beheer Rollen</h3>
+<div class="card">
+    <EditForm Model="newRole" OnValidSubmit="CreateRole" FormName="createRoleForm">
+        <div class="form-row">
+            <InputText @bind-Value="newRole.Name" placeholder="Rolnaam" />
+            <InputNumber @bind-Value="newRole.Level" placeholder="Niveau" />
+            <button type="submit" class="primary">Toevoegen</button>
+        </div>
+    </EditForm>
+</div>
+<div class="card">
+    <ul class="list">
+        @foreach (var role in roles)
+        {
+            <li class="list-item">
+                <div>@role.Name (Level: @role.Level)</div>
+                <div><button class="danger" @onclick="() => DeleteRole(role.RoleID)">Verwijderen</button></div>
+            </li>
+        }
+    </ul>
+</div>
+
+<h3>Rollen toewijzen aan gebruikers</h3>
+<div class="card">
+    <ul class="list">
+        @foreach (var user in users)
+        {
+            <li class="list-item">
+                <div class="user-block">
+                    <div class="user-title">@user.DisplayName</div>
+                    <div class="roles-grid">
+                        @foreach (var role in roles)
+                        {
+                            var isSelected = Selected(user.UserID).Contains(role.RoleID);
+                            <label class="role-pill">
+                                <input type="checkbox"
+                                       checked="@isSelected"
+                                       @onchange="(e => ToggleRole(user.UserID, role.RoleID, e.Value is bool b && b))" /> @role.Name
+                            </label>
+                        }
+                    </div>
+                </div>
+                <div class="actions">
+                    <button class="primary" @onclick="() => SaveUserRoles(user.UserID)">Opslaan</button>
+                </div>
+            </li>
+        }
+    </ul>
+</div>
+
+@code {
+    private List<User> users = new();
+    private List<Role> roles = new();
+    private List<UserRole> userRoles = new();
+
+    // Keeps track of selected role IDs per user for the UI
+    private readonly Dictionary<int, HashSet<int>> selectedByUser = new();
+
+    [SupplyParameterFromForm()]
+    private User? newUser { get; set; }
+
+    [SupplyParameterFromForm()]
+    private Role? newRole { get; set; }
+
+    protected override void OnInitialized()
+    {
+        newUser ??= new();
+        newRole ??= new();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        users = await Http.GetFromJsonAsync<List<User>>("/api/users") ?? new();
+        roles = await Http.GetFromJsonAsync<List<Role>>("/api/roles") ?? new();
+        userRoles = await Http.GetFromJsonAsync<List<UserRole>>("/api/userroles") ?? new();
+
+        // Seed selection per user from current assignments
+        foreach (var u in users)
+        {
+            var set = userRoles.Where(ur => ur.UserID == u.UserID).Select(ur => ur.RoleID).ToHashSet();
+            selectedByUser[u.UserID] = set;
+        }
+    }
+
+    private HashSet<int> Selected(int userId)
+        => selectedByUser.TryGetValue(userId, out var set) ? set : selectedByUser[userId] = new HashSet<int>();
+
+    private void ToggleRole(int userId, int roleId, bool isChecked)
+    {
+        var set = Selected(userId);
+        if (isChecked) set.Add(roleId); else set.Remove(roleId);
+    }
+
+    private async Task SaveUserRoles(int userId)
+    {
+        var selected = Selected(userId).ToList();
+        var payload = new { UserID = userId, RoleIDs = selected };
+        var resp = await Http.PostAsJsonAsync("/api/userroles/batch", payload);
+        if (resp.IsSuccessStatusCode)
+        {
+            var updated = await resp.Content.ReadFromJsonAsync<List<UserRole>>() ?? new();
+            // Replace local mappings for this user with server result
+            userRoles.RemoveAll(ur => ur.UserID == userId);
+            userRoles.AddRange(updated);
+            Toasts.ShowSuccess("Gebruikersrollen opgeslagen.");
+        }
+        else
+        {
+            Toasts.ShowError("Opslaan van gebruikersrollen mislukt.");
+        }
+    }
+
+    private async Task CreateUser()
+    {
+        var response = await Http.PostAsJsonAsync("/api/users", newUser);
+        if (response.IsSuccessStatusCode)
+        {
+            var created = await response.Content.ReadFromJsonAsync<User>();
+            if (created != null)
+            {
+                users.Add(created);
+                selectedByUser[created.UserID] = new HashSet<int>();
+            }
+            Toasts.ShowSuccess("Gebruiker toegevoegd.");
+            newUser = new();
+        }
+    }
+
+    private async Task DeleteUser(int id)
+    {
+        var confirm = await JS.InvokeAsync<bool>("confirm", "Ben je zeker dat je deze gebruiker wil verwijderen?");
+        if (!confirm) return;
+        var response = await Http.DeleteAsync($"/api/users/{id}");
+        if (response.IsSuccessStatusCode)
+        {
+            users.RemoveAll(u => u.UserID == id);
+            // Also clear any assignments locally
+            userRoles.RemoveAll(ur => ur.UserID == id);
+            selectedByUser.Remove(id);
+            Toasts.ShowSuccess("Gebruiker verwijderd.");
+        }
+    }
+
+    private async Task CreateRole()
+    {
+        var response = await Http.PostAsJsonAsync("/api/roles", newRole);
+        if (response.IsSuccessStatusCode)
+        {
+            var created = await response.Content.ReadFromJsonAsync<Role>();
+            if (created != null)
+            {
+                roles.Add(created);
+            }
+            Toasts.ShowSuccess("Rol toegevoegd.");
+            newRole = new();
+        }
+    }
+
+    private async Task DeleteRole(int id)
+    {
+        var confirm = await JS.InvokeAsync<bool>("confirm", "Ben je zeker dat je deze rol wil verwijderen?");
+        if (!confirm) return;
+        var response = await Http.DeleteAsync($"/api/roles/{id}");
+        if (response.IsSuccessStatusCode)
+        {
+            roles.RemoveAll(r => r.RoleID == id);
+            // Remove any assignments with this role locally
+            userRoles.RemoveAll(ur => ur.RoleID == id);
+            foreach (var set in selectedByUser.Values) set.Remove(id);
+            Toasts.ShowSuccess("Rol verwijderd.");
+        }
+    }
+
+    public class User
+    {
+        public int UserID { get; set; }
+        public string ADIdentifier { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+    }
+
+    public class Role
+    {
+        public int RoleID { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public int Level { get; set; }
+    }
+
+    public class UserRole
+    {
+        public int UserRoleID { get; set; }
+        public int UserID { get; set; }
+        public int RoleID { get; set; }
+    }
+}

@@ -1,0 +1,67 @@
+﻿@page "/admin/approvers-bulk"
+@inject HttpClient Http
+@inject ToastService Toasts
+
+<h3>Bulk beheer coordiantors/approvers</h3>
+
+<div class="card">
+  <p class="muted">Download het startbestand (CSV, te openen in Excel), vul de AD-identifiers van approvers per departement in (gescheiden door ';') en importeer het bestand opnieuw.</p>
+  <div class="form-row" style="gap:.5rem; align-items:center;">
+    <a class="btn" href="api/admin/approvers-bulk/export">Startbestand downloaden</a>
+    <InputFile OnChange="SelectFile" />
+    <button class="btn primary" @onclick="Upload" disabled="@(selectedFile == null)">Importeren</button>
+  </div>
+</div>
+
+@if (lastResult != null)
+{
+  <div class="card">
+    <div>Verwerkt: <b>@lastResult.Processed</b> | Bijgewerkt: <b>@lastResult.Updated</b> | Fouten: <b>@lastResult.Errors</b></div>
+    @if (lastResult.Messages?.Count > 0)
+    {
+      <ul>
+        @foreach (var m in lastResult.Messages)
+        {
+          <li>@m</li>
+        }
+      </ul>
+    }
+  </div>
+}
+
+@code {
+  private IBrowserFile? selectedFile;
+  private ImportResult? lastResult;
+
+  private void SelectFile(InputFileChangeEventArgs e)
+  {
+    selectedFile = e.FileCount > 0 ? e.File : null;
+  }
+
+  private async Task Upload()
+  {
+    if (selectedFile == null) return;
+    try
+    {
+      using var content = new MultipartFormDataContent();
+      var stream = selectedFile.OpenReadStream(10 * 1024 * 1024);
+      var fileContent = new StreamContent(stream);
+      fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/csv");
+      content.Add(fileContent, "file", selectedFile.Name);
+      var resp = await Http.PostAsync("api/admin/approvers-bulk/import", content);
+      if (!resp.IsSuccessStatusCode)
+      {
+        Toasts.ShowError($"Import mislukt ({(int)resp.StatusCode}).");
+        return;
+      }
+      lastResult = await resp.Content.ReadFromJsonAsync<ImportResult>();
+      Toasts.ShowSuccess("Import voltooid.");
+    }
+    catch (Exception ex)
+    {
+      Toasts.ShowError($"Import fout: {ex.Message}");
+    }
+  }
+
+  public class ImportResult { public int Processed { get; set; } public int Updated { get; set; } public int Errors { get; set; } public List<string> Messages { get; set; } = new(); }
+}

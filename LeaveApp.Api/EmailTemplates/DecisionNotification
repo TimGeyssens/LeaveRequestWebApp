@@ -1,0 +1,17 @@
+Subject: Verlofaanvraag #{{RequestID}} {{Decision}}
+
+Hallo {{RequesterName}},
+
+Je verlofaanvraag is beoordeeld.
+
+Status: {{Decision}}
+Beoordeeld op: {{DecisionDate}}
+Opmerking: {{Comment}}
+
+Details:
+Type: {{LeaveType}}
+Van:  {{StartDate}}
+Tot:  {{EndDate}}
+
+Met vriendelijke groeten,
+LeaveApp

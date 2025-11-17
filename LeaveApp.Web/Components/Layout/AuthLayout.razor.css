@@ -1,0 +1,15 @@
+/* Centered minimal layout for auth pages */
+.auth-layout {
+    min-height: 100vh;
+    width: 100vw;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #eff6ff, #e0f2fe);
+    padding: 2rem;
+    box-sizing: border-box;
+    overflow: auto;
+}
+@media (max-width: 380px) {
+    .auth-layout { padding: 1rem; }
+}

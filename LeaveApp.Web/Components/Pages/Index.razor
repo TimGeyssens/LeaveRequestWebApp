@@ -1,0 +1,564 @@
+@page "/"
+@page "/kalender"
+@inject AuthService Auth
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject RequestModalService RequestModal
+@inject ToastService Toasts
+
+<h3>Mijn kalender</h3>
+
+@if (showInfo)
+{
+    <div class="info-banner" role="note">
+        <div class="info-text">
+            <strong>Uitleg</strong>
+            <p>
+                Gebruik de kalender om je verlof te bekijken en aanvragen te maken of te bewerken.
+                Klik op een toekomstige dag om een nieuwe aanvraag te starten. Klik op een dag met een aanvraag
+                om die te openen. Bovenaan zie je een samenvatting van aangevraagde en goedgekeurde dagen.
+                De legenda toont: Goedgekeurd, Aanvraag in behandeling, Niet geselecteerd als werkdag en Feestdag.
+            </p>
+        </div>
+        <button type="button" class="info-dismiss" title="Niet meer tonen" @onclick="DismissInfo">Sluiten ×</button>
+    </div>
+}
+
+@if (!isReady)
+{
+    <p>Loading...</p>
+}
+else
+{
+    <div class="calendar-controls">
+        <button class="btn" @onclick="PrevMonth">«</button>
+        <strong>@currentMonth.ToString("Y")</strong>
+        <button class="btn" @onclick="NextMonth">»</button>
+        <button class="btn primary" style="margin-left:1rem" @onclick="() => showModal = true">Nieuwe aanvraag</button>
+    </div>
+
+    <div class="stats" aria-label="Samenvatting huidig jaar">
+        <span>Jaar @currentMonth.Year</span>
+        @{ var totals = GetYearlyTotals(); }
+        <span class="pill approved">Goedgekeurd: @totals.Approved</span>
+        <span class="pill requested">Aangevraagd: @totals.Requested</span>
+    </div>
+
+    <div class="calendar-grid">
+        <div class="day-header">Ma</div>
+        <div class="day-header">Di</div>
+        <div class="day-header">Wo</div>
+        <div class="day-header">Do</div>
+        <div class="day-header">Vr</div>
+        <div class="day-header">Za</div>
+        <div class="day-header">Zo</div>
+
+        @for (int i = 0; i < leadingEmpty; i++)
+        {
+            <div class="day empty"></div>
+        }
+
+        @foreach (var day in Enumerable.Range(1, daysInMonth))
+        {
+            var date = new DateTime(currentMonth.Year, currentMonth.Month, day);
+            var statuses = GetStatusesForDay(date);
+            var dow = (int)date.DayOfWeek; if (dow == 0) dow = 7; // 1=Mon ... 7=Sun
+            var isUnavailable = hasWorkPrefs && !availableDays.Contains(dow);
+            var isHoliday = holidayDates.Contains(date.Date);
+            if (isHoliday)
+            {
+                statuses.Add(holidayDesc[date.Date]);
+            }
+
+            // Determine if there is a future request overlapping this date we can edit
+            var editableReq = leaveRequests?.FirstOrDefault(r => r.StartDate.Date >= DateTime.Today && r.StartDate.Date <= date.Date && r.EndDate.Date >= date.Date);
+            var canEdit = editableReq != null;
+            var canCreate = !canEdit && date.Date >= DateTime.Today && (includeHolidays || !isHoliday);
+
+            var css = isHoliday ? "day holiday"
+                      : statuses.Contains("Approved") ? "day approved"
+                      : statuses.Contains("Requested") ? "day requested"
+                      : statuses.Contains("Denied") ? "day denied"
+                      : (isUnavailable ? "day unavailable" : "day");
+            if (canEdit || canCreate) css += " editable";
+
+            <div class="@css" @onclick="(() => OnDayClick(date))">
+                <div class="date">@day</div>
+                @if (statuses.Count > 0)
+                {
+                    <ul class="badges">
+                        @foreach (var s in statuses.Distinct())
+                        {
+                            <li class="badge">@GetStatusLabel(s)</li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="legend" role="note" aria-label="Kalenderlegenda">
+        <div class="key"><span class="swatch approved"></span>Goedgekeurd</div>
+        <div class="key"><span class="swatch requested"></span>Aanvraag in behandeling</div>
+        <div class="key"><span class="swatch unavailable"></span>Niet geselecteerd als werkdag</div>
+        <div class="key"><span class="swatch holiday"></span>Feestdag</div>
+    </div>
+
+
+}
+
+@if (showModal)
+{
+    <div class="modal-backdrop" @onclick="CloseModal"></div>
+    <div class="modal">
+        <h4>@(editingRequestId.HasValue ? "Aanvraag bewerken" : "Nieuwe verlofaanvraag")</h4>
+        @if (editingRequestId.HasValue && editingWasApproved)
+        {
+            <p class="edit-disclaimer">
+                Let op: deze aanvraag was al goedgekeurd. Na het aanpassen moet ze opnieuw goedgekeurd worden.
+            </p>
+        }
+        <div class="info-banner small" role="note" style="margin:.5rem 0;">
+            <div class="info-text">
+                <strong>Uitleg</strong>
+                <ul style="margin:.25rem 0 0 1rem; padding:0;">
+                    <li>Kies een type en selecteer start- en einddatum (inclusief).</li>
+                    <li>Na verzending wordt je aanvraag beoordeeld door je coördinator.</li>
+                </ul>
+            </div>
+        </div>
+        <div class="form">
+            <label>Start datum</label>
+            <input type="date" class="form-control @(showFieldErrors && !newStart.HasValue ? "invalid" : null)" @bind="newStart" />
+            @if (showFieldErrors && !newStart.HasValue)
+            { <div class="field-error">Start datum is verplicht.</div> }
+
+            <label>Eind datum</label>
+            <input type="date" class="form-control @(showFieldErrors && !newEnd.HasValue ? "invalid" : null)" @bind="newEnd" />
+            @if (showFieldErrors && !newEnd.HasValue)
+            { <div class="field-error">Eind datum is verplicht.</div> }
+            @if (showFieldErrors && newStart.HasValue && newEnd.HasValue && newStart.Value.Date > newEnd.Value.Date)
+            { <div class="field-error">Eind datum moet op of na start datum liggen.</div> }
+
+            <label>Type</label>
+            <select class="form-control @(showFieldErrors && !selectedLeaveTypeId.HasValue ? "invalid" : null)" @bind="selectedLeaveTypeId">
+                <option value="">-- Kies type --</option>
+                @if (leaveTypes != null)
+                {
+                    @foreach (var t in leaveTypes)
+                    {
+                        <option value="@t.LeaveTypeID">@t.Name</option>
+                    }
+                }
+            </select>
+            @if (showFieldErrors && !selectedLeaveTypeId.HasValue)
+            { <div class="field-error">Type is verplicht.</div> }
+
+            <label>Bericht (optioneel)</label>
+            <textarea class="form-control" @bind="message"></textarea>
+        </div>
+        <div class="actions">
+            <button class="btn" @onclick="CloseModal">Annuleren</button>
+            <button class="btn primary" @onclick="SubmitRequest">Versturen</button>
+        </div>
+        @if (!string.IsNullOrEmpty(error))
+        {
+            <div class="error">@error</div>
+        }
+    </div>
+}
+
+<style>
+    .calendar-controls { margin: .5rem 0; display:flex; align-items:center; gap:.5rem; }
+    .calendar-grid { display:grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+    .day-header { font-weight:600; text-align:center; padding:.25rem 0; }
+    .day { border:1px solid #ddd; border-radius:6px; min-height:80px; padding:.25rem; position:relative; background:#fff; }
+    .day .date { position:absolute; top:4px; right:6px; font-size:.8rem; color:#666; }
+    .day.approved { background:#e6ffed; border-color:#b7efc5; }
+    .day.requested { background:#fff8e1; border-color:#ffe082; }
+    .day.unavailable { background: repeating-linear-gradient(-45deg, #f8fafc, #f8fafc 6px, #f1f5f9 6px, #f1f5f9 12px); border-color:#e5e7eb; opacity:.9; }
+    .day.holiday { background:#e0f2fe; border-color:#bae6fd; }
+    .day.editable { cursor: pointer; box-shadow: inset 0 0 0 2px rgba(37,99,235,.15); }
+    .day.empty { background:transparent; border:none; }
+    .badges { list-style:none; margin:1.25rem .25rem .25rem; padding:0; display:flex; flex-wrap:wrap; gap:4px; }
+    .badge { background:#eee; border-radius:10px; padding:2px 6px; font-size:.7rem; }
+    .btn { padding:.4rem .7rem; border:1px solid #999; background:#f8f8f8; border-radius:6px; cursor:pointer; }
+    .btn.primary { background:#1976d2; color:white; border-color:#1976d2; }
+
+    .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.35); }
+    .modal { position:fixed; top:10%; left:50%; transform:translateX(-50%); background:#fff; padding:1rem; border-radius:8px; width:min(520px, 92vw); box-shadow:0 10px 30px rgba(0,0,0,.25); }
+    .form { display:grid; grid-template-columns: 1fr; gap:.5rem; margin:.5rem 0; }
+    .form .form-control.invalid { border-color:#dc2626; box-shadow: 0 0 0 3px rgba(220,38,38,.15); }
+    .field-error { color:#dc2626; font-size:.85rem; margin-top:-.25rem; }
+    .actions { display:flex; gap:.5rem; justify-content:flex-end; margin-top:.5rem; }
+    .error { color:#b00020; margin-top:.5rem; white-space:pre-wrap; }
+
+    /* Summary */
+    .stats { margin:.5rem 0; display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; color:#0f172a; }
+    .pill { display:inline-flex; align-items:center; gap:.4rem; font-size:.9rem; padding:.25rem .5rem; border-radius:.5rem; border:1px solid #e5e7eb; background:#fff; }
+    .pill.approved { background:#e6ffed; border-color:#b7efc5; }
+    .pill.requested { background:#fff8e1; border-color:#ffe082; }
+
+    /* Legend */
+    .legend { display:flex; gap:.75rem; align-items:center; flex-wrap:wrap; margin-top:.5rem; color:#334155; }
+    .legend .key { display:inline-flex; align-items:center; gap:.4rem; font-size:.9rem; }
+    .legend .swatch { width:14px; height:14px; border-radius:3px; display:inline-block; border:1px solid #cbd5e1; }
+    .legend .swatch.approved { background:#e6ffed; border-color:#b7efc5; }
+    .legend .swatch.requested { background:#fff8e1; border-color:#ffe082; }
+    .legend .swatch.unavailable { background: repeating-linear-gradient(-45deg, #f8fafc, #f8fafc 6px, #f1f5f9 6px, #f1f5f9 12px); border-color:#e5e7eb; }
+    .legend .swatch.holiday { background:#e0f2fe; border-color:#bae6fd; }
+
+    .info-banner { display:flex; gap:.75rem; align-items:flex-start; justify-content:space-between; padding:.75rem 1rem; border:1px solid #93c5fd; background:#dbeafe; color:#0c4a6e; border-radius:.5rem; margin:.5rem 0 1rem; }
+    .info-text { max-width: 72ch; }
+    .info-dismiss { border:1px solid #60a5fa; background:#fff; color:#0c4a6e; border-radius:.375rem; padding:.25rem .5rem; cursor:pointer; }
+
+    .edit-disclaimer { margin:.5rem 0; padding:.5rem .75rem; background:#fff7ed; border:1px solid #fed7aa; border-radius:.5rem; color:#9a3412; font-size:.875rem; }
+</style>
+
+@code {
+    private List<LeaveRequestDto>? leaveRequests;
+    private List<LeaveTypeDto>? leaveTypes;
+    private List<UserWorkPreferenceDto>? workPrefs;
+    private bool includeHolidays = false;
+    private bool isReady = false;
+    private bool showInfo = true;
+
+    // Availability state from preferences
+    private HashSet<int> availableDays = new();
+    private bool hasWorkPrefs = false;
+
+    // Calendar state
+    private DateTime currentMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private int daysInMonth => DateTime.DaysInMonth(currentMonth.Year, currentMonth.Month);
+    private int leadingEmpty => GetLeadingEmpty(currentMonth); // Monday=0 ... Sunday=6
+
+    // Holidays for the current month
+    private List<HolidayDto> holidays = new();
+    private HashSet<DateTime> holidayDates = new();
+    private Dictionary<DateTime, string> holidayDesc = new();
+
+    // Holidays for the whole current year (used for yearly totals)
+    private HashSet<DateTime> yearHolidayDates = new();
+
+    private static int GetLeadingEmpty(DateTime monthStart)
+    {
+        var dow = (int)monthStart.DayOfWeek; // Sunday=0, Monday=1, ...
+        if (dow == 0) dow = 7; // move Sunday to 7
+        return dow - 1; // make Monday=0
+    }
+
+    // Modal state
+    private bool showModal = false;
+    private int? editingRequestId = null;
+    private bool editingWasApproved;
+    private DateTime? newStart = DateTime.Today;
+    private DateTime? newEnd = DateTime.Today;
+    private int? selectedLeaveTypeId;
+    private string? message;
+    private string? error;
+
+    private bool CanSubmit => newStart.HasValue && newEnd.HasValue && selectedLeaveTypeId.HasValue && newStart.Value.Date <= newEnd.Value.Date;
+    private bool showFieldErrors = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Subscribe to sidebar trigger to open modal when already on this page
+        RequestModal.OpenRequested += HandleOpenRequested;
+
+        // Read dismissal flag for help banner
+        try
+        {
+            var flag = await JS.InvokeAsync<string>("localStorage.getItem", "calendar_help_dismissed");
+            showInfo = string.IsNullOrEmpty(flag);
+        }
+        catch { showInfo = true; }
+        var isAuthenticated = await Auth.IsAuthenticatedAsync();
+        if (!isAuthenticated)
+        {
+            try { Navigation.NavigateTo("/inloggen", replace: true); } catch (Microsoft.AspNetCore.Components.NavigationException) { }
+            return;
+        }
+
+        // Load data in parallel
+        var leavesTask = Http.GetFromJsonAsync<List<LeaveRequestDto>>("api/leave/mine");
+        var typesTask = Http.GetFromJsonAsync<List<LeaveTypeDto>>("api/leave/types");
+        var prefsTask = Http.GetFromJsonAsync<List<UserWorkPreferenceDto>>("api/user/preferences");
+        var settingsTask = Http.GetFromJsonAsync<UserPreferenceSettingsDto>("api/user/preferences/settings");
+
+        await Task.WhenAll(leavesTask!, typesTask!, prefsTask!, settingsTask!);
+        leaveRequests = leavesTask!.Result ?? new();
+        leaveTypes = typesTask!.Result ?? new();
+        workPrefs = prefsTask!.Result ?? new();
+        var settings = settingsTask!.Result ?? new UserPreferenceSettingsDto { IncludeHolidays = false };
+        includeHolidays = settings.IncludeHolidays;
+
+        availableDays = workPrefs.Where(p => p.IsAvailable).Select(p => p.DayOfWeek).ToHashSet();
+        hasWorkPrefs = workPrefs.Count > 0;
+
+        // Preload holidays for the current year and month
+        await FetchYearHolidaysAsync(currentMonth.Year);
+        await FetchHolidaysAsync();
+        isReady = true;
+    }
+
+    private void HandleOpenRequested()
+    {
+        // Ensure we switch to the renderer's dispatcher when opening the modal
+        _ = InvokeAsync(() => { showModal = true; StateHasChanged(); });
+    }
+
+    private void OnDayClick(DateTime date)
+    {
+        // If a future request overlaps this date, open edit
+        var r = leaveRequests?
+            .Where(x => x.StartDate.Date >= DateTime.Today)
+            .FirstOrDefault(x => x.StartDate.Date <= date.Date && x.EndDate.Date >= date.Date);
+        if (r != null)
+        {
+            EditRequest(r);
+            return;
+        }
+
+        // Otherwise start a new request on that date (future only)
+        if (date.Date >= DateTime.Today)
+        {
+            editingRequestId = null;
+            newStart = date.Date;
+            newEnd = date.Date;
+            selectedLeaveTypeId = null; // force user to pick type
+            message = null;
+            showModal = true;
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        // Open modal if query string indicates a new request
+        var uri = Navigation.ToAbsoluteUri(Navigation.Uri);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+        if (query.TryGetValue("request", out var v) && string.Equals(v.ToString(), "new", StringComparison.OrdinalIgnoreCase))
+        {
+            showModal = true;
+            // Clean the URL
+            Navigation.NavigateTo("/", replace: true);
+        }
+    }
+
+    private HashSet<string> GetStatusesForDay(DateTime date)
+    {
+        var statuses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (leaveRequests == null) return statuses;
+
+        foreach (var r in leaveRequests)
+        {
+            if (r.StartDate.Date <= date.Date && r.EndDate.Date >= date.Date)
+            {
+                if (!string.IsNullOrWhiteSpace(r.Status)) statuses.Add(r.Status);
+            }
+        }
+        return statuses;
+    }
+
+    private string GetStatusLabel(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status)) return "Onbekend";
+        return status.ToLowerInvariant() switch
+        {
+            "requested" => "Aangevraagd",
+            "approved" => "Goedgekeurd",
+            "denied" => "Geweigerd",
+            "cancelled" => "Geannuleerd",
+            "canceled" => "Geannuleerd",
+            _ => status
+        };
+    }
+
+    private (int Approved, int Requested) GetYearlyTotals()
+    {
+        if (leaveRequests is null) return (0, 0);
+        var start = new DateTime(currentMonth.Year, 1, 1);
+        var end = new DateTime(currentMonth.Year, 12, 31);
+
+        int CountDays(LeaveRequestDto r)
+        {
+            var s = r.StartDate.Date < start ? start : r.StartDate.Date;
+            var e = r.EndDate.Date > end ? end : r.EndDate.Date;
+            if (e < s) return 0;
+
+            // If we don't know the user's work preferences, fall back to simple inclusive count
+            if (!hasWorkPrefs || availableDays is null || availableDays.Count == 0)
+            {
+                return (e - s).Days + 1;
+            }
+
+            var count = 0;
+            for (var d = s; d <= e; d = d.AddDays(1))
+            {
+                // Skip holidays if the user does not work on holidays
+                if (!includeHolidays && yearHolidayDates.Contains(d.Date))
+                {
+                    continue;
+                }
+
+                var dow = (int)d.DayOfWeek; if (dow == 0) dow = 7; // align with 1=Mon..7=Sun
+                if (availableDays.Contains(dow))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        var approved = leaveRequests.Where(r => string.Equals(r.Status, "Approved", StringComparison.OrdinalIgnoreCase)).Sum(CountDays);
+        var requested = leaveRequests.Where(r => string.Equals(r.Status, "Requested", StringComparison.OrdinalIgnoreCase)).Sum(CountDays);
+        return (approved, requested);
+    }
+
+    private async Task SubmitRequest()
+    {
+        error = null;
+        showFieldErrors = !CanSubmit;
+        if (!CanSubmit) { error = "Gelieve alle velden correct in te vullen."; return; }
+
+        var payload = new CreateLeaveRequestDto
+        {
+            LeaveTypeID = selectedLeaveTypeId!.Value,
+            StartDate = newStart!.Value.Date,
+            EndDate = newEnd!.Value.Date,
+            Comment = message
+        };
+
+        HttpResponseMessage resp;
+        if (editingRequestId.HasValue)
+        {
+            resp = await Http.PutAsJsonAsync($"api/leave/request/{editingRequestId.Value}", payload);
+        }
+        else
+        {
+            resp = await Http.PostAsJsonAsync("api/leave/request", payload);
+        }
+        if (!resp.IsSuccessStatusCode)
+        {
+            // Try to read server message for details
+            string serverMsg = string.Empty;
+            try { serverMsg = await resp.Content.ReadAsStringAsync(); } catch { }
+            if (!string.IsNullOrWhiteSpace(serverMsg))
+            {
+                error = $"Fout bij versturen: {(int)resp.StatusCode} {resp.ReasonPhrase}\n{serverMsg}";
+            }
+            else
+            {
+                error = $"Fout bij versturen: {(int)resp.StatusCode} {resp.ReasonPhrase}";
+            }
+            return;
+        }
+
+        // Refresh and close modal
+        leaveRequests = await Http.GetFromJsonAsync<List<LeaveRequestDto>>("api/leave/mine");
+        showModal = false;
+        editingRequestId = null;
+        Toasts.ShowSuccess("Aanvraag opgeslagen. Wacht op goedkeuring.");
+    }
+
+    private void CloseModal() { showModal = false; error = null; editingRequestId = null; editingWasApproved = false; }
+    private void PrevMonth() { currentMonth = currentMonth.AddMonths(-1); _ = InvokeAsync(LoadMonthAsync); }
+    private void NextMonth() { currentMonth = currentMonth.AddMonths(1); _ = InvokeAsync(LoadMonthAsync); }
+
+    public class LeaveRequestDto
+    {
+        public int RequestID { get; set; }
+        public int LeaveTypeID { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public string? Status { get; set; }
+        public string? Comment { get; set; }
+    }
+
+    public class LeaveTypeDto
+    {
+        public int LeaveTypeID { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    public class UserWorkPreferenceDto
+    {
+        public int DepartmentID { get; set; }
+        public int DayOfWeek { get; set; }
+        public bool IsAvailable { get; set; }
+    }
+
+    public class CreateLeaveRequestDto
+    {
+        public int LeaveTypeID { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public string? Comment { get; set; }
+    }
+
+    public class HolidayDto { public DateTime Date { get; set; } public string Description { get; set; } = string.Empty; }
+    public class UserPreferenceSettingsDto { public bool IncludeHolidays { get; set; } }
+
+    private void EditRequest(LeaveRequestDto r)
+    {
+        editingRequestId = r.RequestID;
+        editingWasApproved = string.Equals(r.Status, "Approved", StringComparison.OrdinalIgnoreCase);
+        selectedLeaveTypeId = r.LeaveTypeID;
+        newStart = r.StartDate;
+        newEnd = r.EndDate;
+        message = r.Comment;
+        showModal = true;
+    }
+
+    private string GetTypeName(int id) => leaveTypes?.FirstOrDefault(t => t.LeaveTypeID == id)?.Name ?? $"Type {id}";
+
+    private async Task FetchHolidaysAsync()
+    {
+        try
+        {
+            holidays = await Http.GetFromJsonAsync<List<HolidayDto>>($"api/calendar/holidays?year={currentMonth.Year}&month={currentMonth.Month}") ?? new();
+            holidayDates = holidays.Select(h => h.Date.Date).ToHashSet();
+            holidayDesc = holidays.GroupBy(h => h.Date.Date).ToDictionary(g => g.Key, g => g.First().Description);
+        }
+        catch { holidays = new(); holidayDates.Clear(); holidayDesc.Clear(); }
+    }
+
+    private async Task FetchYearHolidaysAsync(int year)
+    {
+        yearHolidayDates.Clear();
+        for (var month = 1; month <= 12; month++)
+        {
+            try
+            {
+                var list = await Http.GetFromJsonAsync<List<HolidayDto>>($"api/calendar/holidays?year={year}&month={month}") ?? new();
+                foreach (var h in list)
+                {
+                    yearHolidayDates.Add(h.Date.Date);
+                }
+            }
+            catch
+            {
+                // ignore per-month errors
+            }
+        }
+    }
+
+    private async Task LoadMonthAsync()
+    {
+        await FetchYearHolidaysAsync(currentMonth.Year);
+        await FetchHolidaysAsync();
+        StateHasChanged();
+    }
+
+    // Unsubscribe when component is disposed to avoid events hitting a disposed renderer
+    public void Dispose()
+    {
+        RequestModal.OpenRequested -= HandleOpenRequested;
+    }
+
+    private async Task DismissInfo()
+    {
+        showInfo = false;
+        try { await JS.InvokeVoidAsync("localStorage.setItem", "calendar_help_dismissed", "1"); } catch { }
+    }
+}

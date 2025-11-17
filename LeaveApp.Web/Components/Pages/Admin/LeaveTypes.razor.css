@@ -1,0 +1,60 @@
+/* Scoped styles for admin pages */
+.card {
+    background: #fff;
+    border: 1px solid #e5e5e5;
+    border-radius: 8px;
+    padding: 1rem;
+    margin-block: 1rem;
+}
+
+.form-row {
+    display: flex;
+    gap: .5rem;
+    align-items: center;
+}
+
+.form-row input[type="text"],
+.form-row input[type="number"] {
+    padding: .5rem .6rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+}
+
+button.primary {
+    background: #2563eb;
+    color: #fff;
+    border: 0;
+    padding: .5rem .8rem;
+    border-radius: 6px;
+}
+
+button.danger {
+    background: #dc2626;
+    color: #fff;
+    border: 0;
+    padding: .4rem .6rem;
+    border-radius: 6px;
+}
+
+.list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.list-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: .5rem 0;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+.item-main { display: flex; gap: .5rem; align-items: baseline; }
+.muted { color: #6b7280; font-size: .9rem; }
+.actions { display: flex; gap: .4rem; }
+/* icon button */
+.icon-btn { background: transparent; border: 1px solid #cbd5e1; padding: .35rem .45rem; border-radius: 6px; color: #0f172a; display: inline-flex; align-items: center; justify-content: center; }
+.icon-btn:hover { background: #f1f5f9; }
+.icon-btn svg { display: block; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }

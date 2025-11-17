@@ -1,0 +1,15 @@
+Subject: Nieuwe verlofaanvraag #{{RequestID}}
+
+Hallo,
+
+{{RequesterName}} heeft een nieuwe verlofaanvraag ingediend.
+
+Type: {{LeaveType}}
+Van:  {{StartDate}}
+Tot:  {{EndDate}}
+Reden/opmerking: {{Comment}}
+
+Beheer de aanvragen in de admin: {{AdminUrl}}
+
+Met vriendelijke groeten,
+LeaveApp

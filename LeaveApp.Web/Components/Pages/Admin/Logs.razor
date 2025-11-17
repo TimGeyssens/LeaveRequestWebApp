@@ -1,0 +1,102 @@
+﻿@page "/admin/logs"
+@page "/admin/logboek"
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<h3>Applicatielog</h3>
+
+<div class="card">
+  <div class="form-row" style="align-items:center; gap:.5rem;">
+    <label>Aantal regels</label>
+    <select class="form-control" style="max-width:120px" @bind="count">
+      <option value="50">50</option>
+      <option value="100">100</option>
+      <option value="200">200</option>
+      <option value="500">500</option>
+    </select>
+    <input class="form-control" placeholder="Zoek (tekst)" @bind="query" @bind:event="oninput" />
+    <button class="btn" @onclick="Reload">Vernieuwen</button>
+  </div>
+</div>
+
+@if (!loaded)
+{
+  <p>Laden…</p>
+}
+else if (entries.Count == 0)
+{
+  <p class="muted">Geen logregels gevonden.</p>
+}
+else
+{
+  <div class="card">
+    <table class="log-table">
+      <thead>
+        <tr>
+          <th>Tijd (UTC)</th>
+          <th>Categorie</th>
+          <th>Gebruiker</th>
+          <th>Bericht</th>
+          <th>Data</th>
+        </tr>
+      </thead>
+      <tbody>
+        @foreach (var e in Filtered)
+        {
+          <tr>
+            <td>@e.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+            <td>@e.Category</td>
+            <td>@e.User</td>
+            <td>@e.Message</td>
+            <td><pre>@e.Data</pre></td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+}
+
+@code {
+  private bool loaded = false;
+  private int count = 200;
+  private string query = string.Empty;
+  private List<ActivityLogEntry> entries = new();
+
+  private IEnumerable<ActivityLogEntry> Filtered => string.IsNullOrWhiteSpace(query)
+    ? entries
+    : entries.Where(e =>
+        (e.Category?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (e.User?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (e.Message?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (e.Data?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false));
+
+  protected override async Task OnInitializedAsync() => await Reload();
+
+  private async Task Reload()
+  {
+    loaded = false;
+    try
+    {
+      entries = await Http.GetFromJsonAsync<List<ActivityLogEntry>>($"api/admin/logs?count={count}") ?? new();
+    }
+    catch { entries = new(); }
+    loaded = true;
+  }
+
+  public class ActivityLogEntry
+  {
+    public DateTime TimestampUtc { get; set; }
+    public string Category { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string? User { get; set; }
+    public string? Data { get; set; }
+  }
+}
+
+<style>
+  .card { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1rem; margin-bottom:.75rem; }
+  .log-table { width:100%; border-collapse: collapse; }
+  .log-table th, .log-table td { border-bottom:1px solid #e5e7eb; padding:.4rem .5rem; vertical-align:top; text-align:left; }
+  .log-table th { background:#f8fafc; color:#334155; }
+  pre { margin:0; white-space:pre-wrap; word-break:break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+</style>

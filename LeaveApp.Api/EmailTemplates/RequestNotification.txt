@@ -1,0 +1,15 @@
+Subject: Nieuwe verlofaanvraag #{{RequestID}}
+
+Er is een nieuwe verlofaanvraag ingediend.
+
+Aanvrager: {{RequesterName}}
+Type: {{LeaveType}}
+Periode: {{StartDate}} t/m {{EndDate}}
+Opmerking:
+{{Comment}}
+
+Beoordeel de aanvraag via:
+{{AdminUrl}}
+
+Met vriendelijke groet,
+IkBenErNiet

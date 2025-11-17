@@ -1,0 +1,6 @@
+@LeaveApp.Api_HostAddress = http://localhost:5077
+
+GET {{LeaveApp.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

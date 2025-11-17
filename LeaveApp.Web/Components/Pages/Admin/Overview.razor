@@ -1,0 +1,414 @@
+﻿@page "/admin/overview"
+@page "/admin/overzicht"
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject ToastService Toasts
+@inject AuthService Auth
+@inject NavigationManager Nav
+@using System.Text
+
+<h3>Overzicht per departement</h3>
+
+@if (showInfo)
+{
+    <div class="info-banner" role="note">
+        <div class="info-text">
+            <strong>Uitleg</strong>
+            <p>
+                Dit overzicht toont per departement alle gebruikers en hun verlof per dag in de geselecteerde maand.
+                Groen = goedgekeurd, oranje = aangevraagd. Gebruik de pijlen om van maand te wisselen.
+            </p>
+        </div>
+        <button type="button" class="info-dismiss" title="Niet meer tonen" @onclick="DismissInfo">Sluiten ×</button>
+    </div>
+}
+
+<div class="controls" style="display:flex; align-items:center; gap:.5rem;">
+    <button class="btn" @onclick="PrevMonth">«</button>
+    <strong>@currentMonth.ToString("Y")</strong>
+    <button class="btn" @onclick="NextMonth">»</button>
+    <span class="muted" style="margin-left:.5rem;">Bereik:</span>
+    <select class="form-control" style="width:auto;" value="@monthsCount" @onchange="OnRangeChanged">
+        <option value="1">1 maand</option>
+        <option value="3">3 maanden</option>
+        <option value="6">Half jaar</option>
+        <option value="12">Vol jaar</option>
+    </select>
+    <button class="btn" style="margin-left:auto;" @onclick="ExportCsv">Exporteren naar Excel</button>
+</div>
+
+<style>
+    .info-banner { display:flex; gap:.75rem; align-items:flex-start; justify-content:space-between; padding:.75rem 1rem; border:1px solid #93c5fd; background:#dbeafe; color:#0c4a6e; border-radius:.5rem; margin:.5rem 0 1rem; }
+    .info-text { max-width: 72ch; }
+    .info-dismiss { border:1px solid #60a5fa; background:#fff; color:#0c4a6e; border-radius:.375rem; padding:.25rem .5rem; cursor:pointer; }
+</style>
+
+
+@if (!loaded)
+{
+    <p>Laden…</p>
+}
+else if (multiOverview.Count == 0 || multiOverview.All(kv => kv.Value.Count == 0))
+{
+    <p class="muted">Geen departementen gevonden waarvoor je approver bent.</p>
+}
+else
+{
+    var totalDays = monthsList.Sum(m => DateTime.DaysInMonth(m.Year, m.Month));
+    @foreach (var d in combinedDepartments)
+    {
+        <div class="dept">
+            <h4>@d.DepartmentName</h4>
+            <div class="timeline">
+                <div class="left">
+                    <div class="user head">Gebruiker</div>
+                    @foreach (var u in d.Users)
+                    {
+                        <div class="user">@u.DisplayName</div>
+                    }
+                </div>
+                <div class="right">
+                    <div class="month-bar" style="display:grid; grid-template-columns: repeat(@totalDays, var(--day-w));">
+                        @foreach (var m in monthsList)
+                        {
+                            var dim = DateTime.DaysInMonth(m.Year, m.Month);
+                            <div class="month-label" style="grid-column: span @dim; text-align:center; font-weight:600; color:#0f172a; background:#eef2ff; border-bottom:1px solid #e5e7eb; border-right:2px solid #94a3b8; padding:.25rem 0;">@m.ToString("MMM yyyy")</div>
+                        }
+                    </div>
+                    <div class="days head" style="display:grid; grid-template-columns: repeat(@totalDays, var(--day-w));">
+                        @foreach (var m in monthsList)
+                        {
+                            var dim = DateTime.DaysInMonth(m.Year, m.Month);
+                            for (int i = 1; i <= dim; i++)
+                            {
+                                var dte = new DateTime(m.Year, m.Month, i);
+                                var isWk = dte.DayOfWeek == DayOfWeek.Saturday || dte.DayOfWeek == DayOfWeek.Sunday;
+                                var isEnd = i == dim;
+                                var cls = "day-head" + (isWk ? " weekend" : string.Empty) + (isEnd ? " month-end" : string.Empty);
+                                <div class="@cls">@i</div>
+                            }
+                        }
+                    </div>
+                    @foreach (var u in d.Users)
+                    {
+                        <div class="days" style="display:grid; grid-template-columns: repeat(@totalDays, var(--day-w));">
+                            @foreach (var m in monthsList)
+                            {
+                                var dim = DateTime.DaysInMonth(m.Year, m.Month);
+                                var key = m.ToString("yyyy-MM");
+                                var list = multiOverview.TryGetValue(key, out var v) ? v : null;
+                                var deptMonth = list?.FirstOrDefault(x => x.DepartmentID == d.DepartmentID);
+                                var userMonth = deptMonth?.Users.FirstOrDefault(x => x.UserID == u.UserID);
+                                var unavailable = (userMonth?.UnavailableDays ?? new List<int>()).ToHashSet();
+                                for (int i = 1; i <= dim; i++)
+                                {
+                                var date = new DateTime(m.Year, m.Month, i);
+                                var span = userMonth?.Leaves.FirstOrDefault(l => l.StartDate.Date <= date.Date && l.EndDate.Date >= date.Date);
+                                var has = span != null;
+                                var isRequested = has && string.Equals(span!.Status, "Requested", StringComparison.OrdinalIgnoreCase);
+                                var isWk = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday;
+                                var isEnd = i == dim;
+                                var dow = (int)date.DayOfWeek; if (dow == 0) dow = 7; // align with preferences 1=Ma..7=Zo
+                                var isUnavailable = !has && !isWk && unavailable.Contains(dow);
+                                var css = has
+                                    ? (isRequested ? "cell requested clickable" : "cell approved")
+                                    : (isWk ? "cell weekend" : (isUnavailable ? "cell unavailable" : "cell"));
+                                css = isEnd ? ($"{css} month-end") : css;
+
+                                if (isRequested)
+                                {
+                                    <div class="@css" @onclick="(() => OpenApproval(span!.RequestID, span.StartDate, span.EndDate, u.DisplayName))" title="Aanvraag in behandeling"></div>
+                                }
+                                else if (isUnavailable)
+                                {
+                                    <div class="@css" title="Niet geselecteerd als werkdag"></div>
+                                }
+                                else
+                                {
+                                    <div class="@css"></div>
+                                }
+                                }
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+
+    <div class="legend" role="note" aria-label="Legenda overzicht">
+        <div class="key"><span class="swatch approved"></span>Goedgekeurd</div>
+        <div class="key"><span class="swatch requested"></span>Aanvraag in behandeling</div>
+        <div class="key"><span class="swatch weekend"></span>Weekend</div>
+        <div class="key"><span class="swatch unavailable"></span>Niet geselecteerd als werkdag</div>
+    </div>
+}
+
+@if (showModal)
+{
+    <div class="modal-backdrop" @onclick="CloseApproval"></div>
+    <div class="modal">
+        <h4>Aanvraag beoordelen</h4>
+        <div class="form" style="margin:.5rem 0;">
+            <div class="muted">Aanvraag: #@modalRequestId — @modalUser — @modalStart.ToString("dd/MM/yyyy") t/m @modalEnd.ToString("dd/MM/yyyy")</div>
+            <div class="form-row" style="align-items:center; gap:.5rem; margin-top:.5rem;">
+                <input class="form-control" placeholder="Reden (optioneel voor weigeren)" @bind="denyReason" />
+            </div>
+        </div>
+        <div class="actions">
+            <button class="btn approve" @onclick="ApproveAsync">Goedkeuren</button>
+            <button class="btn deny" @onclick="DenyAsync">Weigeren</button>
+            <button class="btn" @onclick="CloseApproval">Annuleren</button>
+        </div>
+    </div>
+}
+
+<style>
+    .cell.clickable { cursor:pointer; box-shadow: inset 0 0 0 2px rgba(251,191,36,.4); }
+    .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.35); }
+    .modal { position:fixed; top:10%; left:50%; transform:translateX(-50%); background:#fff; padding:1rem; border-radius:8px; width:min(520px, 92vw); box-shadow:0 10px 30px rgba(0,0,0,.25); }
+    .btn.approve { background:#16a34a; border:1px solid #16a34a; color:#fff; }
+    .btn.deny { background:#f97316; border:1px solid #f97316; color:#fff; }
+
+    /* Overview grid */
+.timeline { --day-w: 28px; --user-col-w: 220px; position: relative; border:1px solid #e5e7eb; border-radius: .5rem; background:#fff; display:grid; grid-template-columns: var(--user-col-w) 1fr; }
+.timeline .left { border-right:1px solid #e5e7eb; background:#f8fafc; }
+.timeline .left .user { padding:.25rem .5rem; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; box-shadow: 2px 0 0 rgba(0,0,0,0.06); }
+.timeline .left .user.head { background:#eef2ff; font-weight:600; border-bottom:1px solid #e5e7eb; }
+.timeline .right { overflow-x:auto; overflow-y:hidden; }
+
+.timeline .month-bar, .timeline .days { width: max-content; }
+.timeline .month-bar { display:grid; gap:0; }
+.month-label { box-sizing: border-box; }
+.month-label:last-child { border-right: 0; }
+
+.timeline .days { position: relative; z-index: 1; gap:0; padding:0; }
+.timeline .days .day-head { box-sizing:border-box; text-align:center; padding:.25rem 0; font-size:.8rem; color:#334155; border-right:1px solid #e5e7eb; border-bottom:1px solid #e5e7eb; background:#fafafa; }
+    .timeline .days .day-head.weekend { background:#eef2ff; color:#1e3a8a; }
+    .timeline .days .day-head.month-end { border-right:2px solid #94a3b8; }
+    .timeline .days .cell { box-sizing:border-box; height:22px; border-right:1px solid #e5e7eb; }
+    .timeline .days .cell.month-end { border-right:2px solid #94a3b8; }
+    .timeline .days .cell.weekend { background:#eff6ff; }
+    .timeline .days .cell.approved { background:#dcfce7; }
+    .timeline .days .cell.requested { background:#ffedd5; }
+    .timeline .days .cell.unavailable { background: repeating-linear-gradient(-45deg, #f8fafc, #f8fafc 6px, #f1f5f9 6px, #f1f5f9 12px); }
+
+    .legend { display:flex; gap:.75rem; align-items:center; flex-wrap:wrap; margin-top:.75rem; color:#334155; }
+    .legend .key { display:inline-flex; align-items:center; gap:.4rem; font-size:.9rem; }
+    .legend .swatch { width:14px; height:14px; border-radius:3px; display:inline-block; border:1px solid #cbd5e1; }
+    .legend .swatch.approved { background:#dcfce7; border-color:#bbf7d0; }
+    .legend .swatch.requested { background:#ffedd5; border-color:#fed7aa; }
+    .legend .swatch.weekend { background:#eff6ff; border-color:#bfdbfe; }
+    .legend .swatch.unavailable { background: repeating-linear-gradient(-45deg, #f8fafc, #f8fafc 6px, #f1f5f9 6px, #f1f5f9 12px); border-color:#e5e7eb; }
+</style>
+
+@code {
+    private DateTime currentMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private int monthsCount = 1;
+    private bool loaded;
+    private bool showInfo = true;
+
+    // monthKey yyyy-MM -> overview list for that month
+    private Dictionary<string, List<DepartmentMonthlyOverviewDto>> multiOverview = new();
+    private List<DateTime> monthsList = new();
+    private List<CombinedDepartment> combinedDepartments = new();
+
+    private bool showModal = false;
+    private int approverId = 0;
+    private int modalRequestId = 0;
+    private DateTime modalStart;
+    private DateTime modalEnd;
+    private string modalUser = string.Empty;
+    private string? denyReason;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ok = await Auth.IsAuthenticatedAsync();
+        if (!ok) { try { Nav.NavigateTo("/inloggen", replace:true); } catch {} return; }
+        try { var flag = await JS.InvokeAsync<string>("localStorage.getItem", "admin_overview_help_dismissed"); showInfo = string.IsNullOrEmpty(flag); } catch { showInfo = true; }
+        try { var idObj = await Http.GetFromJsonAsync<ApproverIdDto>("api/admin/approver-id"); approverId = idObj?.ApproverID ?? 0; } catch { approverId = 0; }
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        loaded = false;
+        multiOverview.Clear();
+        monthsList = Enumerable.Range(0, monthsCount).Select(i => currentMonth.AddMonths(i)).ToList();
+        var tasks = monthsList.Select(async m => new { m, data = await Http.GetFromJsonAsync<List<DepartmentMonthlyOverviewDto>>($"api/admin/overview?year={m.Year}&month={m.Month}") ?? new() });
+        try
+        {
+            var results = await Task.WhenAll(tasks);
+            foreach (var r in results)
+            {
+                multiOverview[r.m.ToString("yyyy-MM")] = r.data;
+            }
+            // Build combined departments and users
+        var allDepts = results.SelectMany(r => r.data).ToList();
+        var deptIds = allDepts.Select(d => d.DepartmentID).Distinct().OrderBy(id => id).ToList();
+        combinedDepartments = new();
+        foreach (var id in deptIds)
+        {
+            var any = allDepts.First(d => d.DepartmentID == id);
+            var users = allDepts.Where(d => d.DepartmentID == id)
+                                .SelectMany(d => d.Users)
+                                .GroupBy(u => u.UserID)
+                                .Select(g => new CombinedUser { UserID = g.Key, DisplayName = g.First().DisplayName })
+                                .OrderBy(u => u.DisplayName)
+                                .ToList();
+            combinedDepartments.Add(new CombinedDepartment { DepartmentID = id, DepartmentName = any.DepartmentName, Users = users });
+        }
+        loaded = true;
+        }
+        catch { /* likely 401; nav handler will redirect */ }
+    }
+
+    private async Task PrevMonth() { currentMonth = currentMonth.AddMonths(-monthsCount); await Load(); }
+    private async Task NextMonth() { currentMonth = currentMonth.AddMonths(monthsCount); await Load(); }
+
+    private async Task OnRangeChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var value) && value != monthsCount)
+        {
+            monthsCount = value;
+            // Snap currentMonth to first of month and reload with new range
+            currentMonth = new DateTime(currentMonth.Year, currentMonth.Month, 1);
+            await Load();
+        }
+    }
+
+    private async Task ExportCsv()
+    {
+        if (!loaded || combinedDepartments.Count == 0 || monthsList.Count == 0)
+        {
+            return;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("Departement,Gebruiker,Datum,Status");
+
+        foreach (var d in combinedDepartments)
+        {
+            foreach (var u in d.Users)
+            {
+                foreach (var m in monthsList)
+                {
+                    var dim = DateTime.DaysInMonth(m.Year, m.Month);
+                    var key = m.ToString("yyyy-MM");
+                    var list = multiOverview.TryGetValue(key, out var v) ? v : null;
+                    var deptMonth = list?.FirstOrDefault(x => x.DepartmentID == d.DepartmentID);
+                    var userMonth = deptMonth?.Users.FirstOrDefault(x => x.UserID == u.UserID);
+                    var unavailable = (userMonth?.UnavailableDays ?? new List<int>()).ToHashSet();
+
+                    for (int i = 1; i <= dim; i++)
+                    {
+                        var date = new DateTime(m.Year, m.Month, i);
+                        var span = userMonth?.Leaves.FirstOrDefault(l => l.StartDate.Date <= date.Date && l.EndDate.Date >= date.Date);
+                        var has = span != null;
+                        var isRequested = has && string.Equals(span!.Status, "Requested", StringComparison.OrdinalIgnoreCase);
+                        var isApproved = has && string.Equals(span!.Status, "Approved", StringComparison.OrdinalIgnoreCase);
+                        var isWk = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday;
+                        var dow = (int)date.DayOfWeek; if (dow == 0) dow = 7;
+                        var isUnavailable = !has && !isWk && unavailable.Contains(dow);
+
+                        string status;
+                        if (isRequested)
+                            status = "Aangevraagd";
+                        else if (isApproved)
+                            status = "Goedgekeurd";
+                        else if (has)
+                            status = span!.Status ?? string.Empty;
+                        else if (isWk)
+                            status = "Weekend";
+                        else if (isUnavailable)
+                            status = "NotWorking";
+                        else
+                            status = string.Empty;
+
+                        sb.AppendLine($"{d.DepartmentName},{u.DisplayName},{date:yyyy-MM-dd},{status}");
+                    }
+                }
+            }
+        }
+
+        var fileName = $"overzicht_{currentMonth:yyyyMM}_range{monthsCount}.csv";
+        await JS.InvokeVoidAsync("downloadCsv", fileName, sb.ToString());
+    }
+
+    public class DepartmentMonthlyOverviewDto
+    {
+        public int DepartmentID { get; set; }
+        public string DepartmentName { get; set; } = string.Empty;
+        public List<UserMonthlyDto> Users { get; set; } = new();
+    }
+    public class UserMonthlyDto
+    {
+        public int UserID { get; set; }
+        public string DisplayName { get; set; } = string.Empty;
+        public List<int> UnavailableDays { get; set; } = new();
+        public List<LeaveSpanDto> Leaves { get; set; } = new();
+    }
+    public class LeaveSpanDto
+    {
+        public int RequestID { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public int LeaveTypeID { get; set; }
+    }
+
+    public class ApproverIdDto { public int ApproverID { get; set; } }
+
+    private sealed class CombinedDepartment
+    {
+        public int DepartmentID { get; set; }
+        public string DepartmentName { get; set; } = string.Empty;
+        public List<CombinedUser> Users { get; set; } = new();
+    }
+    private sealed class CombinedUser
+    {
+        public int UserID { get; set; }
+        public string DisplayName { get; set; } = string.Empty;
+    }
+
+    private void OpenApproval(int requestId, DateTime start, DateTime end, string user)
+    {
+        modalRequestId = requestId;
+        modalStart = start; modalEnd = end; modalUser = user;
+        denyReason = string.Empty;
+        showModal = true;
+    }
+
+    private void CloseApproval() { showModal = false; denyReason = null; }
+
+    private async Task ApproveAsync()
+    {
+        var resp = await Http.PostAsJsonAsync($"api/admin/approve/{modalRequestId}", new { ApproverID = approverId, Decision = "Approved", Comment = string.Empty });
+        if (resp.IsSuccessStatusCode)
+        {
+            Toasts.ShowSuccess($"Aanvraag #{modalRequestId} goedgekeurd.");
+            showModal = false;
+            await Load();
+        }
+        else { Toasts.ShowError($"Goedkeuren mislukt ({(int)resp.StatusCode})."); }
+    }
+
+    private async Task DenyAsync()
+    {
+        var reason = denyReason ?? string.Empty;
+        var resp = await Http.PostAsJsonAsync($"api/admin/approve/{modalRequestId}", new { ApproverID = approverId, Decision = "Denied", Comment = reason });
+        if (resp.IsSuccessStatusCode)
+        {
+            Toasts.ShowSuccess($"Aanvraag #{modalRequestId} geweigerd.");
+            showModal = false;
+            await Load();
+        }
+        else { Toasts.ShowError($"Weigeren mislukt ({(int)resp.StatusCode})."); }
+    }
+
+    private async Task DismissInfo()
+    {
+        showInfo = false;
+        try { await JS.InvokeVoidAsync("localStorage.setItem", "admin_overview_help_dismissed", "1"); } catch { }
+    }
+}

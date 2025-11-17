@@ -1,0 +1,184 @@
+﻿@page "/admin/approvals"
+@page "/admin/aanvragen"
+@inject HttpClient Http
+@inject ToastService Toasts
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject AuthService Auth
+
+<h3>Te beoordelen aanvragen</h3>
+
+@if (showInfo)
+{
+    <div class="info-banner" role="note">
+        <div class="info-text">
+            <strong>Uitleg</strong>
+            <p>
+                Hier zie je openstaande aanvragen voor de departementen waarvoor jij approver bent.
+                Keur goed met de groene knop of weiger met de oranje knop (je kan een reden meegeven).
+                Het badgeje toont het aantal aangevraagde dagen.
+            </p>
+        </div>
+        <button type="button" class="info-dismiss" title="Niet meer tonen" @onclick="DismissInfo">Sluiten ×</button>
+    </div>
+}
+
+@if (!loaded)
+{
+    <p>Laden…</p>
+}
+else if (pending.Count == 0)
+{
+    <p class="muted">Geen openstaande aanvragen.</p>
+}
+else
+{
+    <div class="card">
+        <ul class="list">
+            @foreach (var r in pending)
+            {
+                <li class="list-item">
+                    <div class="item-main">
+                        <div>
+<b>@r.RequesterName</b> — @r.StartDate.ToString("dd/MM/yyyy") t/m @r.EndDate.ToString("dd/MM/yyyy") — @r.LeaveTypeName
+                            <span class="days-pill">@r.EffectiveDays @(r.EffectiveDays == 1 ? "dag" : "dagen")</span>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(r.Comment))
+                        {
+                            <div class="muted">Bericht: @r.Comment</div>
+                        }
+                    </div>
+                    <div class="actions">
+                        <button class="btn approve" @onclick="() => Approve(r)">Goedkeuren</button>
+                        @if (denyFor == r.RequestID)
+                        {
+                            <div class="deny-box">
+                                <input type="text" placeholder="Reden" @bind="denyReason" class="form-control" />
+                                <button class="btn deny" @onclick="() => Deny(r)">Weigeren</button>
+                                <button class="btn" @onclick="CancelDeny">Annuleren</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <button class="btn deny" @onclick="() => StartDeny(r.RequestID)">Weigeren</button>
+                        }
+                    </div>
+                </li>
+            }
+        </ul>
+</div>
+}
+
+<style>
+    .card { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1rem; }
+    .info-banner { display:flex; gap:.75rem; align-items:flex-start; justify-content:space-between; padding:.75rem 1rem; border:1px solid #93c5fd; background:#dbeafe; color:#0c4a6e; border-radius:.5rem; margin:.5rem 0 1rem; }
+    .info-text { max-width: 72ch; }
+    .info-dismiss { border:1px solid #60a5fa; background:#fff; color:#0c4a6e; border-radius:.375rem; padding:.25rem .5rem; cursor:pointer; }
+    .list { list-style:none; padding:0; margin:0; }
+    .list-item { display:flex; justify-content:space-between; align-items:flex-start; padding:.5rem 0; border-bottom:1px solid #f1f5f9; gap:.75rem; }
+    .item-main { flex:1; }
+    .actions { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+.deny-box { display:flex; gap:.5rem; align-items:center; }
+    .btn.approve { background:#16a34a; border:1px solid #16a34a; color:#fff; }
+    .btn.approve:hover { filter:brightness(0.98); }
+    .btn.deny { background:#f97316; border:1px solid #f97316; color:#fff; }
+    .btn.deny:hover { filter:brightness(0.98); }
+    .days-pill { display:inline-block; margin-left:.5rem; padding:.1rem .45rem; border-radius:999px; background:#eef2ff; border:1px solid #e5e7eb; color:#1e293b; font-size:.8rem; }
+</style>
+
+@code {
+    private bool loaded = false;
+    private bool showInfo = true;
+    private int approverId = 0;
+    private List<LeaveRequestDto> pending = new();
+    private int? denyFor;
+    private string? denyReason;
+
+    public class LeaveRequestDto
+    {
+        public int RequestID { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public string? Status { get; set; }
+        public string? Comment { get; set; }
+        public string RequesterName { get; set; } = string.Empty;
+        public string LeaveTypeName { get; set; } = string.Empty;
+        public int EffectiveDays { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // If not authenticated, let router/nav redirect quietly
+        var ok = await Auth.IsAuthenticatedAsync();
+        if (!ok) { try { Nav.NavigateTo("/inloggen", replace:true); } catch {} return; }
+
+        // Help banner dismissed?
+        try { var flag = await JS.InvokeAsync<string>("localStorage.getItem", "admin_approvals_help_dismissed"); showInfo = string.IsNullOrEmpty(flag); } catch { showInfo = true; }
+
+        try
+        {
+            // Resolve approver id for current user
+            var idObj = await Http.GetFromJsonAsync<ApproverIdResponse>("api/admin/approver-id");
+            approverId = idObj?.ApproverID ?? 0;
+        }
+        catch { approverId = 0; }
+
+        try
+        {
+            var all = await Http.GetFromJsonAsync<List<LeaveRequestDto>>("api/admin/requests") ?? new();
+            pending = all.Where(r => string.Equals(r.Status, "Requested", StringComparison.OrdinalIgnoreCase)).ToList();
+            loaded = true;
+        }
+        catch { /* 401 will trigger redirect via handler; avoid throwing */ }
+    }
+
+    private void StartDeny(int requestId)
+    {
+        denyFor = requestId;
+        denyReason = string.Empty;
+    }
+    private void CancelDeny()
+    {
+        denyFor = null;
+        denyReason = null;
+    }
+
+    private async Task Approve(LeaveRequestDto r)
+    {
+        var resp = await Http.PostAsJsonAsync($"api/admin/approve/{r.RequestID}", new { ApproverID = approverId, Decision = "Approved", Comment = string.Empty });
+        if (resp.IsSuccessStatusCode)
+        {
+            pending.Remove(r);
+            Toasts.ShowSuccess($"Aanvraag #{r.RequestID} goedgekeurd.");
+        }
+        else
+        {
+            Toasts.ShowError($"Goedkeuren mislukt ({(int)resp.StatusCode}).");
+        }
+    }
+
+    private async Task Deny(LeaveRequestDto r)
+    {
+        var reason = denyReason ?? string.Empty;
+        var resp = await Http.PostAsJsonAsync($"api/admin/approve/{r.RequestID}", new { ApproverID = approverId, Decision = "Denied", Comment = reason });
+        if (resp.IsSuccessStatusCode)
+        {
+            pending.Remove(r);
+            denyFor = null;
+            denyReason = null;
+            Toasts.ShowSuccess($"Aanvraag #{r.RequestID} geweigerd.");
+        }
+        else
+        {
+            Toasts.ShowError($"Weigeren mislukt ({(int)resp.StatusCode}).");
+        }
+    }
+
+    public class ApproverIdResponse { public int ApproverID { get; set; } }
+
+    private async Task DismissInfo()
+    {
+        showInfo = false;
+        try { await JS.InvokeVoidAsync("localStorage.setItem", "admin_approvals_help_dismissed", "1"); } catch { }
+    }
+}

@@ -1,0 +1,53 @@
+
+name: Build and Deploy LeaveApp to IIS
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v3
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore LeaveApp.sln
+
+      - name: Build and publish Blazor
+        run: dotnet publish LeaveApp.Web/LeaveApp.Web.csproj -c Release -o ./publish/LeaveApp.Web
+
+      - name: Build and publish API
+        run: dotnet publish LeaveApp.Api/LeaveApp.Api.csproj -c Release -o ./publish/LeaveApp.Api
+
+      - name: Create ZIP package
+        run: |
+          Compress-Archive -Path ./publish/* -DestinationPath ./LeaveApp.zip
+
+      - name: Deploy to Windows Server via WinRM
+        shell: pwsh
+        run: |
+          $username = "${{ secrets.SERVER_USER }}"
+          $password = ConvertTo-SecureString "${{ secrets.SERVER_PASSWORD }}" -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential ($username, $password)
+
+          $session = New-PSSession -ComputerName "${{ secrets.SERVER_HOST }}" -Credential $cred
+
+          # Upload ZIP
+          Copy-Item -Path ".\LeaveApp.zip" -Destination "C:\inetpub\wwwroot\LeaveApp.zip" -ToSession $session
+
+          # Unzip on server
+          Invoke-Command -Session $session -ScriptBlock {
+            Expand-Archive -Path "C:\inetpub\wwwroot\LeaveApp.zip" -DestinationPath "C:\inetpub\wwwroot\LeaveApp" -Force
+            Remove-Item "C:\inetpub\wwwroot\LeaveApp.zip"
+            iisreset
+          }
+
+          Remove-PSSession $session

@@ -1,0 +1,231 @@
+﻿@page "/configure"
+@page "/instellingen"
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject ToastService Toasts
+@inject IJSRuntime JS
+@using Microsoft.AspNetCore.Components.Forms
+
+<h3>Configureer je werkvoorkeuren</h3>
+
+@if (departments == null)
+{
+    <p>Loading...</p>
+}
+else
+{
+    @if (showInfo)
+    {
+        <div class="info-banner" role="note">
+            <div class="info-text">
+                <strong>Uitleg</strong>
+                <p>
+                    Selecteer hieronder de departementen waarvoor u werkt en duid per departement aan op welke dagen u beschikbaar bent.
+                    U moet minstens één departement selecteren om de applicatie te gebruiken. Met “Feestdagen meetellen” kunt u instellen
+                    of u ook verlofaanvragen op officiële feestdagen mag indienen.
+                </p>
+            </div>
+            <button type="button" class="info-dismiss" title="Niet meer tonen" @onclick="DismissInfo">Sluiten ×</button>
+        </div>
+    }
+
+    <EditForm EditContext="editContext" OnValidSubmit="SavePreferences">
+        <div class="card" style="margin-bottom: .75rem;">
+            <label><InputCheckbox @bind-Value="includeHolidays" /> Feestdagen meetellen (ik ben dan ook beschikbaar)</label>
+        </div>
+
+        @foreach (var dept in departments)
+        {
+            <div class="card" style="margin-bottom:.75rem;">
+                <div style="display:flex; align-items:center; gap:.5rem; margin-bottom:.5rem;">
+                    <InputCheckbox @bind-Value="dept.IsSelected" />
+                    <label style="margin-left:.25rem; font-weight:600;">@dept.Name</label>
+                </div>
+                <div class="days-grid">
+                    @DayCheckbox("Ma", () => dept.Mon, v => dept.Mon = v, !dept.IsSelected)
+                    @DayCheckbox("Di", () => dept.Tue, v => dept.Tue = v, !dept.IsSelected)
+                    @DayCheckbox("Wo", () => dept.Wed, v => dept.Wed = v, !dept.IsSelected)
+                    @DayCheckbox("Do", () => dept.Thu, v => dept.Thu = v, !dept.IsSelected)
+                    @DayCheckbox("Vr", () => dept.Fri, v => dept.Fri = v, !dept.IsSelected)
+                    @DayCheckbox("Za", () => dept.Sat, v => dept.Sat = v, !dept.IsSelected)
+                    @DayCheckbox("Zo", () => dept.Sun, v => dept.Sun = v, !dept.IsSelected)
+                </div>
+                <div class="bulk-actions">
+                    <button type="button" class="btn" style="padding:.3rem .5rem;" @onclick="() => SetAllDays(dept, true)" disabled="@(!dept.IsSelected)">Selecteer alles</button>
+                    <button type="button" class="btn" style="padding:.3rem .5rem;" @onclick="() => SetAllDays(dept, false)" disabled="@(!dept.IsSelected)">Selecteer geen</button>
+                </div>
+            </div>
+        }
+
+        @if (!HasSelection)
+        {
+            <div class="text-danger" style="margin:.5rem 0">Selecteer minstens 1 departement.</div>
+        }
+        <button type="submit" class="btn btn-primary" disabled="@(!HasSelection)">Opslaan</button>
+    </EditForm>
+}
+
+@code {
+    private List<DepartmentVM> departments;
+    private readonly List<UserWorkPreferenceDto> preferences = new();
+    private bool includeHolidays = false;
+    private bool showInfo = true;
+    private EditContext editContext = default!;
+
+    private bool HasSelection => departments != null && departments.Any(d => d.IsSelected);
+
+    protected override void OnInitialized()
+    {
+        editContext = new EditContext(this);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Read dismissal flag from localStorage (if supported)
+        try
+        {
+            var flag = await JS.InvokeAsync<string>("localStorage.getItem", "configure_help_dismissed");
+            showInfo = string.IsNullOrEmpty(flag);
+        }
+        catch { showInfo = true; }
+
+        var depts = await Http.GetFromJsonAsync<List<DepartmentDto>>("api/departments") ?? new();
+        departments = depts.Select(d => new DepartmentVM { DepartmentID = d.DepartmentID, Name = d.Name }).ToList();
+
+        // Load existing preferences to preselect
+        var existing = await Http.GetFromJsonAsync<List<UserWorkPreferenceDto>>("api/user/preferences") ?? new();
+        foreach (var p in existing)
+        {
+            var vm = departments.FirstOrDefault(x => x.DepartmentID == p.DepartmentID);
+            if (vm == null) continue;
+            vm.IsSelected = true;
+            switch (p.DayOfWeek)
+            {
+                case 1: vm.Mon = p.IsAvailable; break;
+                case 2: vm.Tue = p.IsAvailable; break;
+                case 3: vm.Wed = p.IsAvailable; break;
+                case 4: vm.Thu = p.IsAvailable; break;
+                case 5: vm.Fri = p.IsAvailable; break;
+                case 6: vm.Sat = p.IsAvailable; break;
+                case 7: vm.Sun = p.IsAvailable; break;
+            }
+        }
+
+        // Optionally load includeHolidays from a future API when available
+        try
+        {
+            var settings = await Http.GetFromJsonAsync<UserPreferenceSettings>("api/user/preferences/settings");
+            if (settings != null) includeHolidays = settings.IncludeHolidays;
+        }
+        catch { /* ignore if not available yet */ }
+    }
+
+    private async Task SavePreferences()
+    {
+        preferences.Clear();
+        var selected = departments.Where(d => d.IsSelected).ToList();
+        if (selected.Count == 0)
+        {
+            return; // guarded by UI, extra safety
+        }
+
+        foreach (var dept in selected)
+        {
+            AddIfTrue(dept.DepartmentID, 1, dept.Mon);
+            AddIfTrue(dept.DepartmentID, 2, dept.Tue);
+            AddIfTrue(dept.DepartmentID, 3, dept.Wed);
+            AddIfTrue(dept.DepartmentID, 4, dept.Thu);
+            AddIfTrue(dept.DepartmentID, 5, dept.Fri);
+            AddIfTrue(dept.DepartmentID, 6, dept.Sat);
+            AddIfTrue(dept.DepartmentID, 7, dept.Sun);
+        }
+
+        await Http.PostAsJsonAsync("api/user/preferences", preferences);
+
+        // Save includeHolidays separately (requires API update)
+        try { await Http.PostAsJsonAsync("api/user/preferences/include-holidays", new { IncludeHolidays = includeHolidays }); } catch { }
+
+        Toasts.ShowSuccess("Voorkeuren opgeslagen.");
+        Navigation.NavigateTo("/");
+    }
+
+    private void AddIfTrue(int deptId, int dow, bool val)
+    {
+        if (val)
+        {
+            preferences.Add(new UserWorkPreferenceDto { DepartmentID = deptId, DayOfWeek = dow, IsAvailable = true });
+        }
+    }
+
+    private void SetAllDays(DepartmentVM d, bool value)
+    {
+        d.Mon = d.Tue = d.Wed = d.Thu = d.Fri = d.Sat = d.Sun = value;
+    }
+
+    private async Task DismissInfo()
+    {
+        showInfo = false;
+        try { await JS.InvokeVoidAsync("localStorage.setItem", "configure_help_dismissed", "1"); } catch { }
+    }
+
+    private RenderFragment DayCheckbox(string label, Func<bool> getter, Action<bool> setter, bool disabled) => builder =>
+    {
+        var seq = 0;
+        builder.OpenElement(seq++, "label");
+        builder.AddAttribute(seq++, "class", disabled ? "day disabled" : "day");
+        builder.OpenElement(seq++, "input");
+        builder.AddAttribute(seq++, "type", "checkbox");
+        builder.AddAttribute(seq++, "checked", getter());
+        builder.AddAttribute(seq++, "onchange", EventCallback.Factory.Create<ChangeEventArgs>(this, e => setter(e.Value is bool b && b)));
+        if (disabled) builder.AddAttribute(seq++, "disabled", true);
+        builder.CloseElement();
+        builder.AddContent(seq++, label);
+        builder.CloseElement();
+    };
+
+    public class DepartmentDto
+    {
+        public int DepartmentID { get; set; }
+        public string Name { get; set; }
+    }
+
+    public class DepartmentVM
+    {
+        public int DepartmentID { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public bool IsSelected { get; set; }
+        public bool Mon { get; set; }
+        public bool Tue { get; set; }
+        public bool Wed { get; set; }
+        public bool Thu { get; set; }
+        public bool Fri { get; set; }
+        public bool Sat { get; set; }
+        public bool Sun { get; set; }
+    }
+
+    public class UserWorkPreferenceDto
+    {
+        public int DepartmentID { get; set; }
+        public int DayOfWeek { get; set; }
+        public bool IsAvailable { get; set; }
+        public TimeSpan StartHour { get; set; } = new TimeSpan(8, 0, 0);
+        public TimeSpan EndHour { get; set; } = new TimeSpan(17, 0, 0);
+    }
+
+    public class UserPreferenceSettings
+    {
+        public bool IncludeHolidays { get; set; }
+    }
+}
+
+<style>
+    .info-banner { display:flex; gap:.75rem; align-items:flex-start; justify-content:space-between; padding:.75rem 1rem; border:1px solid #93c5fd; background:#dbeafe; color:#0c4a6e; border-radius:.5rem; margin-bottom: .75rem; }
+    .info-text { max-width: 72ch; }
+    .info-text p { margin:.25rem 0 0 0; }
+    .info-dismiss { border:1px solid #60a5fa; background:#fff; color:#0c4a6e; border-radius:.375rem; padding:.25rem .5rem; cursor:pointer; }
+
+    .days-grid { display:flex; gap:.5rem; flex-wrap:wrap; }
+    .day { display:inline-flex; align-items:center; gap:.3rem; padding:.25rem .5rem; border:1px solid #cbd5e1; border-radius:.5rem; background:#fff; }
+    .day.disabled { opacity:.6; }
+    .bulk-actions { margin-top:.5rem; display:flex; gap:.5rem; }
+</style>

@@ -1,0 +1,91 @@
+﻿@page "/login"
+@page "/inloggen"
+@rendermode InteractiveServer
+@layout Layout.AuthLayout
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject IConfiguration Config
+@using System.ComponentModel.DataAnnotations
+
+<div class="card login-card">
+    <div class="login-header">
+        <h1>Inloggen</h1>
+        <p class="muted">Meld je aan om verder te gaan</p>
+    </div>
+
+    <EditForm Model="loginModel" OnValidSubmit="HandleLogin" FormName="loginForm">
+        <DataAnnotationsValidator />
+
+        <div class="form-group">
+            <label for="username">Gebruikersnaam</label>
+            <InputText id="username"
+                       @bind-Value="loginModel.UserName"
+                       type="text"
+                       placeholder="bijv. jansenj"
+                       class="form-control" />
+            <ValidationMessage For="@(() => loginModel!.UserName)" />
+        </div>
+
+        <div class="form-group">
+            <label for="password">Wachtwoord</label>
+            <InputText id="password" @bind-Value="loginModel.Password" type="password" class="form-control" placeholder="••••••••" />
+            <ValidationMessage For="@(() => loginModel!.Password)" />
+        </div>
+
+        <button type="submit" class="btn primary w-100">Inloggen</button>
+    </EditForm>
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <p class="text-danger" role="alert">@errorMessage</p>
+    }
+</div>
+
+<style>
+  .login-card { width:100%; max-width: 420px; background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1.25rem; box-shadow: 0 10px 25px rgba(2,6,23,.06); }
+  .login-header h1 { margin:0 0 .25rem 0; }
+  .login-card .form-group { display:flex; flex-direction:column; gap:.25rem; margin-bottom:.75rem; }
+  .login-card .text-danger { margin-top:.5rem; }
+</style>
+
+@code {
+    [SupplyParameterFromForm]
+    private LoginDto? loginModel { get; set; }
+
+    protected override void OnInitialized() => loginModel ??= new();
+
+    private string? errorMessage;
+
+    public class LoginDto
+    {
+        [Required(ErrorMessage = "Gebruikersnaam is verplicht.")]
+        [RegularExpression(@"^\S+$", ErrorMessage = "Gebruikersnaam mag geen spaties bevatten.")]
+        public string UserName { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Wachtwoord is verplicht.")]
+        public string Password { get; set; } = string.Empty;
+    }
+
+    private async Task HandleLogin()
+    {
+        errorMessage = null;
+        try
+        {
+            var apiBase = Config["ApiBaseUrl"] ?? "https://localhost:7293";
+            var ok = await JS.InvokeAsync<bool>("authLogin", $"{apiBase}/api/auth/login", loginModel);
+            if (ok)
+            {
+                // Force reload so the browser sends the new cookie to the web app too
+                Navigation.NavigateTo("/", forceLoad: true);
+            }
+            else
+            {
+                errorMessage = "Login mislukt. Controleer je gegevens.";
+            }
+        }
+        catch(Exception)
+        {
+            errorMessage = "Er is een fout opgetreden tijdens het inloggen.";
+        }
+    }
+}

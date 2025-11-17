@@ -1,0 +1,229 @@
+@page "/admin/webhooks"
+@page "/admin/koppelingen"
+@inject HttpClient Http
+@inject ToastService Toasts
+
+<h3>Webhooks</h3>
+
+<div class="card">
+  <h4>Nieuwe webhook</h4>
+  <EditForm Model="newHook" OnValidSubmit="CreateAsync">
+    <div class="form-row" style="gap:.5rem; align-items:center; flex-wrap:wrap;">
+      <select class="form-control" style="max-width:220px" @bind="newHook.Event">
+        @foreach (var e in KnownEvents)
+        {
+          <option value="@e">@e</option>
+        }
+      </select>
+      <InputText class="form-control" style="flex:1; min-width:220px;" @bind-Value="newHook.Url" placeholder="Doel-URL (bv. n8n webhook)" />
+      <InputText class="form-control" style="max-width:220px" @bind-Value="newHook.Secret" placeholder="Secret (optioneel)" />
+      <label style="display:flex; align-items:center; gap:.25rem; white-space:nowrap;">
+        <InputCheckbox @bind-Value="newHook.IsActive" /> Actief
+      </label>
+      <button class="btn primary" type="submit">Toevoegen</button>
+    </div>
+    <div class="form-row" style="margin-top:.5rem;">
+      <InputText class="form-control" @bind-Value="newHook.Description" placeholder="Omschrijving (optioneel)" />
+    </div>
+  </EditForm>
+  <p class="muted" style="margin-top:.5rem;">
+    Elke webhook ontvangt een JSON-payload met de velden <code>event</code>, <code>timestampUtc</code> en <code>data</code> (object met details).
+  </p>
+</div>
+
+<div class="card">
+  <h4>Bestaande webhooks</h4>
+
+  @if (!loaded)
+  {
+    <p>Laden…</p>
+  }
+  else if (hooks.Count == 0)
+  {
+    <p class="muted">Nog geen webhooks geconfigureerd.</p>
+  }
+  else
+  {
+    <table class="webhook-table">
+      <thead>
+        <tr>
+          <th>Event</th>
+          <th>URL</th>
+          <th>Secret</th>
+          <th>Actief</th>
+          <th>Omschrijving</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        @foreach (var h in hooks)
+        {
+          <tr>
+            <td>
+              <select class="form-control" @bind="h.Event">
+                @foreach (var e in KnownEvents)
+                {
+                  <option value="@e">@e</option>
+                }
+              </select>
+            </td>
+            <td><InputText class="form-control" @bind-Value="h.Url" /></td>
+            <td><InputText class="form-control" @bind-Value="h.Secret" /></td>
+            <td style="text-align:center;">
+              <InputCheckbox @bind-Value="h.IsActive" />
+            </td>
+            <td><InputText class="form-control" @bind-Value="h.Description" /></td>
+            <td>
+              <button class="btn" @onclick="() => SaveAsync(h)">Opslaan</button>
+              <button class="btn danger" @onclick="() => DeleteAsync(h)">Verwijderen</button>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  }
+</div>
+
+<div class="card">
+  <h4>Uitleg & integratie</h4>
+  <p class="muted">
+    Elke webhook ontvangt een HTTP <strong>POST</strong> met een JSON-body in deze vorm:
+  </p>
+  <pre class="code-block">{
+  "event": "leave.request.created",
+  "timestampUtc": "2025-01-01T12:34:56Z",
+  "data": { ... details ... }
+}</pre>
+  <p class="muted">
+    Als er een <strong>secret</strong> ingevuld is, sturen we ook de header <code>X-LeaveApp-Signature</code> mee
+    met een HMAC-SHA256-handtekening van de JSON-body: <code>sha256=&lt;hex&gt;</code>.
+    Gebruik dit in tools zoals n8n om te controleren of de oproep echt van deze applicatie komt.
+  </p>
+
+  <h5>Beschikbare events</h5>
+  <ul class="muted">
+    <li><code>user.created</code> — wanneer een nieuwe gebruiker wordt aangemaakt in het admin-scherm.</li>
+    <li><code>user.roles.updated</code> — wanneer rollen van een gebruiker worden gewijzigd of verwijderd.</li>
+    <li><code>user.coordinator.assigned</code> — wanneer een gebruiker voor het eerst een rol met niveau 2 of hoger krijgt (coördinator).</li>
+    <li><code>leave.request.created</code> — wanneer een gebruiker een nieuwe verlofaanvraag indient.</li>
+    <li><code>leave.request.updated</code> — wanneer een bestaande aanvraag wordt aangepast.</li>
+    <li><code>leave.request.approved</code> — wanneer een aanvraag in het admin-scherm wordt goedgekeurd.</li>
+    <li><code>leave.request.denied</code> — wanneer een aanvraag in het admin-scherm wordt geweigerd.</li>
+  </ul>
+
+  <h5>Voorbeeld: n8n</h5>
+  <ol class="muted">
+    <li>Maak in n8n een <em>Webhook</em>-trigger aan en kopieer de URL.</li>
+    <li>Voeg hier een nieuwe webhook toe met die URL, kies een event en vul optioneel een secret in.</li>
+    <li>In n8n kun je in expressions velden uitlezen via <code>{{$json["data"]["requestID"]}}</code>,
+        <code>{{$json["data"]["userID"]}}</code>, enzovoort.</li>
+  </ol>
+</div>
+
+@code {
+  private readonly List<string> KnownEvents = new()
+  {
+    "user.created",
+    "user.roles.updated",
+    "user.coordinator.assigned",
+    "leave.request.created",
+    "leave.request.updated",
+    "leave.request.approved",
+    "leave.request.denied"
+  };
+
+  private bool loaded;
+  private List<WebhookSubscriptionDto> hooks = new();
+  private WebhookSubscriptionDto newHook = new() { IsActive = true };
+
+  protected override async Task OnInitializedAsync()
+  {
+    await ReloadAsync();
+  }
+
+  private async Task ReloadAsync()
+  {
+    loaded = false;
+    try
+    {
+      hooks = await Http.GetFromJsonAsync<List<WebhookSubscriptionDto>>("api/admin/webhooks") ?? new();
+    }
+    catch
+    {
+      hooks = new();
+    }
+
+    loaded = true;
+  }
+
+  private async Task CreateAsync()
+  {
+    if (string.IsNullOrWhiteSpace(newHook.Event) || string.IsNullOrWhiteSpace(newHook.Url))
+    {
+      Toasts.ShowError("Event en URL zijn verplicht.");
+      return;
+    }
+
+    var resp = await Http.PostAsJsonAsync("api/admin/webhooks", newHook);
+    if (resp.IsSuccessStatusCode)
+    {
+      var created = await resp.Content.ReadFromJsonAsync<WebhookSubscriptionDto>();
+      if (created != null)
+      {
+        hooks.Add(created);
+      }
+      Toasts.ShowSuccess("Webhook toegevoegd.");
+      newHook = new WebhookSubscriptionDto { IsActive = true };
+    }
+    else
+    {
+      Toasts.ShowError("Aanmaken van webhook mislukt.");
+    }
+  }
+
+  private async Task SaveAsync(WebhookSubscriptionDto hook)
+  {
+    var resp = await Http.PutAsJsonAsync($"api/admin/webhooks/{hook.WebhookSubscriptionID}", hook);
+    if (resp.IsSuccessStatusCode)
+    {
+      Toasts.ShowSuccess("Webhook opgeslagen.");
+    }
+    else
+    {
+      Toasts.ShowError("Opslaan van webhook mislukt.");
+    }
+  }
+
+  private async Task DeleteAsync(WebhookSubscriptionDto hook)
+  {
+    var resp = await Http.DeleteAsync($"api/admin/webhooks/{hook.WebhookSubscriptionID}");
+    if (resp.IsSuccessStatusCode)
+    {
+      hooks.Remove(hook);
+      Toasts.ShowSuccess("Webhook verwijderd.");
+    }
+    else
+    {
+      Toasts.ShowError("Verwijderen van webhook mislukt.");
+    }
+  }
+
+  private sealed class WebhookSubscriptionDto
+  {
+    public int WebhookSubscriptionID { get; set; }
+    public string Event { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public string? Secret { get; set; }
+    public bool IsActive { get; set; }
+    public string? Description { get; set; }
+  }
+}
+
+<style>
+  .card { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1rem; margin-bottom:.75rem; }
+  .muted { color:#64748b; font-size:.85rem; }
+  .webhook-table { width:100%; border-collapse:collapse; }
+  .webhook-table th, .webhook-table td { border-bottom:1px solid #e5e7eb; padding:.35rem .5rem; vertical-align:middle; }
+  .webhook-table th { background:#f8fafc; color:#334155; text-align:left; }
+  .btn.danger { background:#ef4444; color:#fff; border:1px solid #b91c1c; }
+</style>
